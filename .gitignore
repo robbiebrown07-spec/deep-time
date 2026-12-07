@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-singlefile/
+deep-time-standalone.html
+.env
+.env.*
+!.env.example
+.DS_Store

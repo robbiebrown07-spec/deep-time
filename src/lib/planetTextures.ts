@@ -151,9 +151,22 @@ const CITY_HUBS: Array<[number, number, number, number]> = [
   [19.4, -99.1, 5.5, 0.88], // Mexico City
   [-23.5, -46.6, 6.5, 0.9], // Sao Paulo / Rio
   [-34.6, -58.4, 5, 0.78],  // Buenos Aires
-  [6.5, 3.4, 5.5, 0.72],    // Lagos / West Africa
-  [-26.2, 28.0, 5, 0.72],   // Johannesburg
-  [-33.8, 151.2, 4.5, 0.75],// Sydney / Melbourne
+  [-33.4, -70.6, 4.5, 0.76],// Santiago, Chile
+  [-12.0, -77.0, 4.5, 0.72],// Lima, Peru
+  [4.7, -74.1, 5, 0.76],    // Bogota, Colombia
+  [23.1, -82.4, 4.5, 0.68], // Havana / Caribbean
+  [6.5, 3.4, 5.5, 0.76],    // Lagos / West Africa
+  [-1.3, 36.8, 4.5, 0.7],   // Nairobi / East Africa
+  [-26.2, 28.0, 5, 0.76],   // Johannesburg
+  [-33.9, 18.4, 4, 0.7],    // Cape Town
+  [-18.9, 47.5, 4, 0.58],   // Madagascar
+  [-33.8, 151.2, 5, 0.82],  // Sydney / Melbourne
+  [-31.9, 115.9, 4, 0.66],  // Perth
+  [-36.8, 174.8, 4.5, 0.82],// Auckland, New Zealand
+  [-41.3, 174.8, 4, 0.76],  // Wellington / South Island, New Zealand
+  [14.6, 121.0, 5.5, 0.84], // Manila / Philippines
+  [25.0, 121.5, 4, 0.88],   // Taiwan
+  [64.1, -21.9, 3.5, 0.62], // Reykjavik, Iceland
 ];
 
 let cachedMaps: PlanetMaps | null = null;
@@ -298,31 +311,36 @@ export function getPlanetMaps(): PlanetMaps {
     }
   }
 
-  // 6. Generate ~950 real land-locked human population spread dots across every continent
-  // Each dot receives a realistic prehistoric/historic arrival date so humanity visibly
-  // blooms from Africa -> Middle East -> Asia & Australia -> Europe -> Americas -> dense global civilization!
+  // 6. Generate ~1,250 real land-locked human population spread dots across EVERY inhabited landmass & island chain
   const humanDots: HumanDot[] = [];
-  const sampleDotLand = (latD: number, lonD: number): boolean => {
-    const ux = Math.floor((((lonD + 180) / 360) * MAP_W) % MAP_W);
+  const sampleDotLand = (latD: number, lonD: number, threshold = 0.55): boolean => {
+    const ux = ((Math.floor(((lonD + 180) / 360) * MAP_W) % MAP_W) + MAP_W) % MAP_W;
     const vy = Math.max(0, Math.min(MAP_H - 1, Math.floor(((90 - latD) / 180) * MAP_H)));
-    return modernLand[vy * MAP_W + ux] > 0.65;
+    return modernLand[vy * MAP_W + ux] > threshold;
   };
 
-  // Regional wave definitions: [latMin, latMax, lonMin, lonMax, earliestYa, latestYa, targetCount, weight]
-  const regions: Array<[number, number, number, number, number, number, number, number]> = [
-    [-34, 22, -16, 50, 300_000, 120_000, 130, 0.9],   // Africa (Cradle of Humanity)
-    [13, 38, 28, 60, 100_000, 55_000, 65, 1.0],       // Levant, Arabia & Fertile Crescent
-    [6, 36, 60, 122, 68_000, 32_000, 175, 1.05],      // India, China & SE Asia
-    [-38, -10, 113, 154, 56_000, 35_000, 55, 0.85],   // Australia
-    [36, 62, -10, 48, 48_000, 22_000, 135, 1.0],      // Europe
-    [36, 66, 48, 148, 42_000, 18_000, 95, 0.8],       // Central & Northern Eurasia / Siberia / Japan
-    [15, 62, -140, -64, 21_000, 11_000, 140, 0.95],   // North & Central America
-    [-52, 12, -82, -35, 16_000, 8_000, 105, 0.9],     // South America
-    // Second wave: denser modern & historic hubs (farming -> cities -> connected world)
-    [22, 42, 30, 125, 11_500, 1_500, 95, 1.2],        // Eurasian agricultural & classical belt
-    [35, 56, -8, 38, 8_000, 600, 70, 1.15],           // European cities
-    [18, 48, -124, -70, 6_000, 200, 65, 1.15],        // Americas growth
-    [-28, 14, -14, 42, 8_000, 200, 65, 1.1],          // Sub-Saharan & North African growth
+  // Regional wave definitions: [latMin, latMax, lonMin, lonMax, earliestYa, latestYa, targetCount, weight, landThreshold]
+  const regions: Array<[number, number, number, number, number, number, number, number, number]> = [
+    [-35, 36, -18, 52, 300_000, 90_000, 155, 0.92, 0.58],   // All of Africa (Cradle of Humanity)
+    [13, 39, 28, 62, 100_000, 52_000, 70, 1.0, 0.55],       // Levant, Arabia & Fertile Crescent
+    [6, 38, 60, 123, 68_000, 30_000, 185, 1.05, 0.55],      // India, China & Mainland SE Asia
+    [-11, 20, 94, 142, 58_000, 18_000, 75, 0.92, 0.35],     // Indonesia, Borneo, Philippines & Papua New Guinea
+    [-44, -10, 112, 155, 56_000, 32_000, 72, 0.88, 0.45],   // Australia & Tasmania
+    [35, 64, -11, 48, 48_000, 16_000, 155, 1.0, 0.48],      // Europe, UK, Ireland & Southern Scandinavia
+    [30, 46, 125, 146, 38_000, 8_000, 46, 1.0, 0.35],       // Japan & Korean Peninsula
+    [36, 68, 48, 168, 42_000, 15_000, 105, 0.82, 0.52],     // Central & Northern Eurasia / Siberia
+    [14, 65, -162, -55, 21_000, 10_000, 165, 0.96, 0.52],   // North America, Alaska, Canada & Central America
+    [-55, 13, -82, -34, 16_000, 8_000, 120, 0.92, 0.52],    // South America (down to Tierra del Fuego)
+    [10, 24, -85, -59, 6_500, 1_800, 26, 0.88, 0.25],       // Caribbean Islands (Cuba, Hispaniola, Puerto Rico, Jamaica)
+    [-26, -12, 43, 51, 2_200, 1_200, 22, 0.88, 0.35],       // Madagascar
+    [-47, -34, 166, 179, 800, 620, 24, 0.95, 0.25],         // New Zealand (Aotearoa — North & South Island)
+    [63, 67, -25, -13, 1_160, 1_050, 8, 0.85, 0.25],        // Iceland
+    [60, 71, 4, 32, 11_000, 4_000, 22, 0.82, 0.45],         // Northern Scandinavia / Finland / Norway
+    // Second wave: denser historic & modern population hubs
+    [22, 42, 30, 125, 11_500, 1_200, 95, 1.2, 0.55],        // Eurasian agricultural & classical belt
+    [35, 57, -9, 38, 8_000, 500, 75, 1.15, 0.48],           // European cities
+    [18, 49, -125, -68, 6_000, 180, 70, 1.15, 0.52],        // North America growth
+    [-35, 14, -16, 42, 8_000, 180, 65, 1.1, 0.55],          // African population centers
   ];
 
   let seed = 4219;
@@ -331,32 +349,75 @@ export function getPlanetMaps(): PlanetMaps {
     return seed / 4294967296;
   };
 
-  for (const [latMin, latMax, lonMin, lonMax, earlyYa, lateYa, targetCount, weight] of regions) {
+  for (const [latMin, latMax, lonMin, lonMax, earlyYa, lateYa, targetCount, weight, landThresh] of regions) {
     let added = 0;
     let attempts = 0;
-    while (added < targetCount && attempts < targetCount * 14) {
+    while (added < targetCount && attempts < targetCount * 22) {
       attempts++;
       const lat = latMin + nextRand() * (latMax - latMin);
       const lon = lonMin + nextRand() * (lonMax - lonMin);
-      // Skip extreme Greenland/Antarctica/polar ice
-      if (lat > 66 || lat < -55) continue;
-      if (!sampleDotLand(lat, lon)) continue;
+      if (lat > 71 || lat < -56) continue;
+      if (!sampleDotLand(lat, lon, landThresh)) continue;
 
-      const u = Math.floor((((lon + 180) / 360) * MAP_W) % MAP_W);
+      const u = ((Math.floor(((lon + 180) / 360) * MAP_W) % MAP_W) + MAP_W) % MAP_W;
       const v = Math.max(0, Math.min(MAP_H - 1, Math.floor(((90 - lat) / 180) * MAP_H)));
       const aridPenalty = aridity[v * MAP_W + u];
-      // Fewer dots inside deep deserts like central Sahara / Outback
-      if (aridPenalty > 0.72 && nextRand() < 0.72) continue;
+      if (aridPenalty > 0.72 && nextRand() < 0.7) continue;
 
       const arrivalYearsAgo = earlyYa - nextRand() * (earlyYa - lateYa);
       humanDots.push({
         lat,
         lon,
         arrivalYearsAgo,
-        densityWeight: weight * (0.7 + nextRand() * 0.6),
+        densityWeight: weight * (0.72 + nextRand() * 0.55),
       });
       added++;
     }
+  }
+
+  // Guaranteed pinpoint human dots for iconic island nations & remote inhabited places
+  // (ensuring NZ, Polynesia, Hawaii, Sri Lanka, Taiwan, Iceland, Greenland coast, etc. ALWAYS appear crisply!)
+  const guaranteedIslands: Array<[number, number, number, number]> = [
+    // New Zealand (North & South Islands — Auckland, Waikato, Wellington, Christchurch, Otago, Fiordland)
+    [-35.3, 173.9, 760, 1.05],
+    [-36.8, 174.8, 750, 1.15],
+    [-37.8, 176.2, 740, 1.0],
+    [-38.7, 178.0, 730, 0.95],
+    [-39.5, 174.2, 720, 0.95],
+    [-41.3, 174.8, 710, 1.1],
+    [-41.8, 172.6, 700, 0.95],
+    [-43.5, 172.6, 690, 1.1],
+    [-44.7, 169.1, 680, 0.95],
+    [-45.9, 170.5, 670, 1.0],
+    [-46.4, 168.4, 660, 0.9],
+    // Pacific & Polynesia
+    [21.3, -157.8, 1_050, 1.05],  // Oahu, Hawaii
+    [19.6, -155.5, 1_000, 1.0],   // Big Island, Hawaii
+    [-17.7, -149.4, 1_100, 0.95], // Tahiti
+    [-13.8, -172.0, 2_800, 0.95], // Samoa
+    [-18.0, 178.0, 3_000, 1.0],   // Fiji
+    [-21.2, 165.5, 3_100, 0.92],  // New Caledonia
+    [-9.4, 160.0, 30_000, 0.95],  // Solomon Islands
+    [-6.0, 145.5, 48_000, 1.05],  // Papua New Guinea highlands
+    // Tasmania, Sri Lanka, Taiwan, Japan, UK, Ireland, Iceland, Greenland coast, Azores
+    [-42.8, 147.3, 40_000, 1.0],  // Tasmania
+    [7.8, 80.7, 45_000, 1.05],    // Sri Lanka
+    [23.8, 121.0, 30_000, 1.05],  // Taiwan
+    [35.7, 139.7, 36_000, 1.15],  // Honshu / Tokyo
+    [43.1, 141.3, 25_000, 0.95],  // Hokkaido
+    [51.5, -0.1, 38_000, 1.15],   // Britain
+    [53.3, -6.3, 12_000, 1.0],    // Ireland
+    [64.1, -21.9, 1_150, 0.98],   // Iceland
+    [64.2, -51.7, 4_500, 0.85],   // Nuuk / Southwest Greenland
+    [18.2, -66.5, 5_500, 0.95],   // Puerto Rico
+    [22.0, -79.5, 6_000, 1.0],    // Cuba
+    [-19.0, 47.5, 2_000, 1.0],    // Madagascar central
+    [-20.3, 57.5, 420, 0.85],     // Mauritius
+    [-53.2, -70.9, 12_500, 0.88], // Southern Patagonia / Tierra del Fuego
+  ];
+
+  for (const [lat, lon, arrivalYearsAgo, densityWeight] of guaranteedIslands) {
+    humanDots.push({ lat, lon, arrivalYearsAgo, densityWeight });
   }
 
   cachedMaps = { ancientLand, modernLand, coastalShelf, relief, aridity, clouds, cities, humanDots };

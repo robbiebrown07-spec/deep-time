@@ -1379,19 +1379,48 @@ kbd {
 }
 
 /* =========================================================================
-   COSMIC YEAR VISUAL TIMELINE (JAN 1 – DEC 31)
+   COMPRESSED TOP COSMIC YEAR STRIP (JAN 1 – DEC 31)
    ========================================================================= */
 
-.cosmic-year-now-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 13px;
-  border-radius: var(--radius-pill);
+.year-strip {
+  border-radius: 16px;
   background: var(--surface);
   border: 1px solid var(--line);
-  font-size: 12.5px;
-  color: var(--ink-2);
+  padding: 10px 16px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.year-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.year-strip-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.year-strip-sub {
+  font-size: 12px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.year-strip-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  flex-shrink: 0;
 
   strong {
     font-family: var(--font-mono);
@@ -1400,147 +1429,77 @@ kbd {
   }
 }
 
-.year-timeline-card {
-  border-radius: var(--radius);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  padding: 22px 24px 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
+.year-strip-scroll {
+  width: 100%;
 }
 
-.year-sections-legend {
+.year-strip-inner {
   display: flex;
+  flex-direction: column;
   gap: 3px;
-  width: 100%;
 }
 
-.year-sec-label {
-  padding-top: 6px;
-  border-top: 2px solid var(--line);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ink-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-
-  &--universe {
-    border-top-color: rgba(230, 185, 106, 0.7);
-    color: var(--accent-universe);
-  }
-
-  &--life {
-    border-top-color: rgba(88, 196, 168, 0.75);
-    color: var(--accent-life);
-  }
-
-  &--complex {
-    border-top-color: rgba(235, 138, 90, 0.85);
-    color: var(--accent-humanity);
-    text-align: right;
-  }
-}
-
-.year-ruler-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
-
-.year-callout-lane {
+.year-mini-callouts {
   position: relative;
-  height: 54px;
+  height: 18px;
   width: 100%;
 }
 
-.year-pin {
+.year-mini-pin {
   position: absolute;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  top: 0;
+  transform: translateX(-50%);
   border: none;
   background: transparent;
   padding: 0;
-  transform: translateX(-50%);
-  transition: transform var(--dur-fast) var(--ease);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
 
-  &--top {
-    bottom: 0;
+  em {
+    font-style: normal;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--accent-universe);
   }
 
-  &--bottom {
-    top: 0;
+  span {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-2);
   }
 
-  &--align-left {
+  &--life em {
+    color: var(--accent-life);
+  }
+
+  &--left {
     transform: translateX(0);
-    align-items: flex-start;
-
-    .year-pin-stem {
-      margin-left: 4px;
-    }
   }
 
-  &--align-right {
+  &--right {
     transform: translateX(-100%);
-    align-items: flex-end;
-
-    .year-pin-stem {
-      margin-right: 4px;
-    }
   }
 
-  &:hover .year-pin-label {
+  &:hover span {
     color: var(--ink);
     text-decoration: underline;
   }
 }
 
-.year-pin-date {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  line-height: 1.2;
-  color: var(--accent-universe);
-  white-space: nowrap;
-}
-
-.year-pin--life .year-pin-date {
-  color: var(--accent-life);
-}
-
-.year-pin--humanity .year-pin-date {
-  color: var(--accent-humanity);
-}
-
-.year-pin-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-2);
-  white-space: nowrap;
-  line-height: 1.25;
-}
-
-.year-pin-stem {
-  width: 1px;
-  height: 14px;
-  background: var(--line-strong);
-  margin: 3px 0;
-}
-
-.year-months-grid {
+.year-mini-months {
   position: relative;
   display: flex;
-  gap: 3px;
+  gap: 2px;
   width: 100%;
-  height: 44px;
+  height: 26px;
 }
 
-.year-month-block {
+.year-mini-month {
   position: relative;
   height: 100%;
-  border-radius: 7px;
+  border-radius: 5px;
   border: 1px solid var(--line);
   background: rgba(230, 185, 106, 0.08);
   display: flex;
@@ -1550,9 +1509,20 @@ kbd {
   overflow: hidden;
   transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 
+  span {
+    position: relative;
+    z-index: 2;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--ink-2);
+  }
+
   &:hover {
     border-color: var(--line-strong);
-    background: rgba(230, 185, 106, 0.16);
+    background: rgba(230, 185, 106, 0.17);
   }
 
   &--life {
@@ -1565,24 +1535,13 @@ kbd {
   }
 }
 
-.year-month-name {
-  position: relative;
-  z-index: 2;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--ink-2);
-}
-
 .dec-animals-band {
   position: absolute;
   top: 0;
   bottom: 0;
   right: 0;
   width: 48%;
-  background: linear-gradient(90deg, rgba(128, 196, 108, 0.28), rgba(235, 138, 90, 0.35));
+  background: linear-gradient(90deg, rgba(128, 196, 108, 0.28), rgba(235, 138, 90, 0.36));
   pointer-events: none;
 }
 
@@ -1593,172 +1552,120 @@ kbd {
   right: 0;
   width: 3px;
   background: var(--accent-humanity);
-  box-shadow: 0 0 10px var(--accent-humanity);
+  box-shadow: 0 0 8px var(--accent-humanity);
   pointer-events: none;
 }
 
-.year-playhead {
+.year-mini-playhead {
   position: absolute;
-  top: -5px;
-  bottom: -5px;
+  top: -3px;
+  bottom: -3px;
   width: 2px;
   background: var(--ink);
-  box-shadow: 0 0 10px rgba(243, 239, 230, 0.85);
+  box-shadow: 0 0 8px rgba(243, 239, 230, 0.9);
   transform: translateX(-50%);
   pointer-events: none;
   z-index: 6;
+}
 
-  &::after {
-    content: '';
-    position: absolute;
-    top: -3px;
-    left: 50%;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--ink);
-    transform: translateX(-50%);
+/* Compact inline Dec 31 Final 12 Minutes Strip */
+.year-strip-dec31 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(243, 239, 230, 0.1);
+  transition: opacity var(--dur-fast) var(--ease);
+
+  &.is-in-humanity .dec31-mini-tag {
+    border-color: var(--accent-humanity);
+    background: rgba(235, 138, 90, 0.22);
   }
 }
 
-/* Magnified Dec 31 Final 15 Minutes Breakout */
-.dec31-breakout {
-  border-top: 1px dashed var(--line-strong);
-  padding-top: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.dec31-mini-tag {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-humanity-soft);
+  border: 1px solid rgba(235, 138, 90, 0.3);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #ffc2a3;
+  white-space: nowrap;
 }
 
-.dec31-header {
+.dec31-mini-bar {
+  position: relative;
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
 }
 
-.dec31-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-humanity-soft);
-  border: 1px solid rgba(235, 138, 90, 0.35);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: #ffc2a3;
-}
-
-.dec31-copy {
-  font-size: 13px;
-  color: var(--ink-2);
-
-  strong {
-    color: var(--ink);
-  }
-}
-
-.dec31-track {
-  position: relative;
-  height: 98px;
-  display: flex;
-  align-items: center;
-}
-
-.dec31-fill {
+.dec31-mini-line {
   position: absolute;
   left: 0;
   right: 0;
   top: 50%;
-  height: 6px;
-  transform: translateY(-50%);
-  border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, rgba(235, 138, 90, 0.16), rgba(235, 138, 90, 0.65) 85%, #ffcf99);
+  height: 1px;
+  background: rgba(235, 138, 90, 0.24);
+  pointer-events: none;
 }
 
-.dec31-pin {
+.dec31-mini-progress {
   position: absolute;
+  left: 0;
   top: 50%;
-  transform: translate(-50%, -50%);
-  border: none;
-  background: transparent;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-
-  &--bottom {
-    top: calc(50% - 6px);
-    transform: translateX(-50%);
-    gap: 7px;
-  }
-
-  &--top {
-    top: auto;
-    bottom: calc(50% - 6px);
-    transform: translateX(-92%);
-    align-items: flex-end;
-    gap: 6px;
-  }
-
-  &:first-of-type {
-    align-items: flex-start;
-    transform: translateX(0);
-  }
-
-  &:last-of-type {
-    align-items: flex-end;
-    transform: translateX(-100%);
-  }
-
-  &:hover .dec31-dot {
-    transform: scale(1.35);
-    background: var(--ink);
-  }
-}
-
-.dec31-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
+  height: 2px;
+  transform: translateY(-50%);
   background: var(--accent-humanity);
-  border: 2px solid var(--surface);
-  box-shadow: 0 0 8px rgba(235, 138, 90, 0.6);
-  transition: transform var(--dur-fast) var(--ease);
-  flex-shrink: 0;
+  pointer-events: none;
 }
 
-.dec31-pin-text {
-  display: flex;
-  flex-direction: column;
-  align-items: inherit;
-  line-height: 1.2;
+.dec31-mini-chip {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: var(--surface);
+  font-size: 11px;
   white-space: nowrap;
+  transition: all var(--dur-fast) var(--ease);
 
   strong {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 500;
     color: var(--ink);
   }
 
-  em {
-    font-style: normal;
-    font-size: 11.5px;
+  span {
     color: var(--ink-2);
+  }
+
+  &:hover {
+    border-color: rgba(235, 138, 90, 0.45);
+    background: var(--surface-2);
+
+    span {
+      color: var(--ink);
+    }
   }
 }
 
-.dec31-playhead {
-  position: absolute;
-  top: 50%;
-  height: 24px;
-  width: 2px;
-  background: var(--ink);
-  box-shadow: 0 0 8px rgba(243, 239, 230, 0.9);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
+.dec31-mini-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-humanity);
+  display: inline-block;
 }
 
 /* =========================================================================
@@ -2058,9 +1965,51 @@ kbd {
     grid-template-columns: 1fr;
   }
 
-  .scrubber-dock,
-  .year-timeline-card {
+  .scrubber-dock {
     padding: 14px 16px;
+  }
+
+  .year-strip {
+    padding: 9px 12px 10px;
+    gap: 6px;
+  }
+
+  .year-strip-sub {
+    display: none;
+  }
+
+  .year-mini-callouts {
+    height: 16px;
+  }
+
+  .year-mini-pin {
+    em {
+      display: none;
+    }
+
+    span {
+      font-size: 9.5px;
+    }
+  }
+
+  .year-mini-months {
+    height: 22px;
+    gap: 1.5px;
+  }
+
+  .year-mini-month span {
+    font-size: 8px;
+    letter-spacing: 0;
+  }
+
+  .year-strip-dec31 {
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .dec31-mini-bar {
+    gap: 6px;
   }
 
   .ctrl-pill-text,
@@ -2076,25 +2025,6 @@ kbd {
 
   .nested-bar-label em {
     display: none;
-  }
-
-  .year-ruler-wrap {
-    overflow-x: auto;
-    padding-bottom: 6px;
-  }
-
-  .year-callout-lane,
-  .year-months-grid,
-  .year-sections-legend {
-    min-width: 640px;
-  }
-
-  .dec31-track {
-    min-width: 520px;
-  }
-
-  .dec31-breakout {
-    overflow-x: auto;
   }
 
   .charts-grid--2,

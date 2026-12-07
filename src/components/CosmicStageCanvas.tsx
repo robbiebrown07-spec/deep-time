@@ -89,6 +89,51 @@ function drawCoverPlate(
   ctx.restore();
 }
 
+function wrapAngleDelta(delta: number): number {
+  let d = ((delta + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+/**
+ * Returns the geographic landmass (lat, lon) that should face the viewer at a given moment,
+ * or null if the globe should gently spin freely to showcase the whole planet.
+ */
+function getTargetGlobeFocus(tab: TabId, yearsAgo: number): { lat: number; lon: number } | null {
+  if (tab === 'life') {
+    // Chicxulub Asteroid Impact (67.5M - 63.5M) -> frame Yucatan Peninsula, Mexico
+    if (yearsAgo <= 67_500_000 && yearsAgo >= 63_500_000) {
+      return { lat: 21, lon: -89.5 };
+    }
+    // Early hominins emerging in Africa (< 4M ya on Life tab)
+    if (yearsAgo <= 4_000_000 && yearsAgo > 300_000) {
+      return { lat: 4, lon: 28 };
+    }
+    return null;
+  }
+
+  if (tab === 'humanity') {
+    // Dawn of Homo sapiens -> East & Southern Africa
+    if (yearsAgo > 105_000) return { lat: 2, lon: 26 };
+    // Out of Africa -> Northeast Africa, Arabia & South Asia
+    if (yearsAgo > 58_000) return { lat: 18, lon: 56 };
+    // Spread across Asia, Indonesia & Australia
+    if (yearsAgo > 36_000) return { lat: 6, lon: 108 };
+    // Last Ice Age & Crossing Beringia into the Americas
+    if (yearsAgo > 12_500) return { lat: 24, lon: -102 };
+    // Dawn of Farming & First Writing -> Fertile Crescent, Nile & Eurasia
+    if (yearsAgo > 3_500) return { lat: 30, lon: 42 };
+    // Classical & Medieval Worlds -> Mediterranean, Silk Road & Eurasia
+    if (yearsAgo > 1_200) return { lat: 30, lon: 34 };
+    // Polynesian Voyages / Global Voyages -> Atlantic / Global view
+    if (yearsAgo > 260) return { lat: 16, lon: -24 };
+    // Present / Connected Age -> gently rotate so all hemispheres & city lights shine
+    return null;
+  }
+
+  return null;
+}
+
 export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
   tab,
   yearsAgo,
@@ -106,16 +151,19 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
   // Subtle interactive pointer parallax for deep space
   const parallaxRef = useRef({ targetX: 0, targetY: 0, curX: 0, curY: 0 });
 
-  // Interactive 2-axis globe spin state
+  // Interactive 2-axis globe spin state + automatic era focus tracking
   const globeCtrlRef = useRef({
-    spinRad: -0.32,
-    tiltRad: 0.14,
+    spinRad: -0.45, // Faces Africa cleanly by default
+    tiltRad: -0.04,
     velSpin: 0,
     velTilt: 0,
     dragging: false,
+    userControlled: false,
     lastX: 0,
     lastY: 0,
     lastUserInteractMs: 0,
+    lastTrackedYearsAgo: yearsAgo,
+    lastTrackedTab: tab,
   });
 
   useEffect(() => {
@@ -585,15 +633,39 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
 
         const ctrl = globeCtrlRef.current;
 
-        if (!ctrl.dragging) {
-          ctrl.spinRad += ctrl.velSpin;
-          ctrl.tiltRad = clamp(ctrl.tiltRad + ctrl.velTilt, -0.78, 0.78);
-          ctrl.velSpin *= 0.92;
-          ctrl.velTilt *= 0.9;
+        // If the user switched tabs or moved time significantly, re-engage automatic landmass focus
+        const tabChanged = activeTab !== ctrl.lastTrackedTab;
+        const timeDelta = Math.abs(currentYearsAgo - ctrl.lastTrackedYearsAgo);
+        const significantTimeMove =
+          activeTab === 'humanity' ? timeDelta > 800 : timeDelta > 1_500_000;
+        if (tabChanged || significantTimeMove) {
+          ctrl.userControlled = false;
+          ctrl.lastTrackedTab = activeTab;
+          ctrl.lastTrackedYearsAgo = currentYearsAgo;
+        }
 
-          const idleMs = now - ctrl.lastUserInteractMs;
-          if (!reducedMotion && idleMs > 4500) {
-            ctrl.spinRad += dt * (currentZoom > 1.45 ? 0.055 : 0.11);
+        if (!ctrl.dragging) {
+          const focus = !ctrl.userControlled ? getTargetGlobeFocus(activeTab, currentYearsAgo) : null;
+
+          if (focus) {
+            // Smoothly rotate globe to face the relevant landmass (e.g. Africa, Fertile Crescent, Yucatan, Americas)
+            const targetSpin = -(focus.lon * Math.PI) / 180;
+            const targetTilt = clamp(-(focus.lat * Math.PI) / 180 * 0.52, -0.45, 0.45);
+            const easeRate = reducedMotion ? 1 : Math.min(1, dt * 3.8);
+            ctrl.spinRad += wrapAngleDelta(targetSpin - ctrl.spinRad) * easeRate;
+            ctrl.tiltRad += (targetTilt - ctrl.tiltRad) * easeRate;
+            ctrl.velSpin *= 0.85;
+            ctrl.velTilt *= 0.85;
+          } else {
+            ctrl.spinRad += ctrl.velSpin;
+            ctrl.tiltRad = clamp(ctrl.tiltRad + ctrl.velTilt, -0.78, 0.78);
+            ctrl.velSpin *= 0.92;
+            ctrl.velTilt *= 0.9;
+
+            const idleMs = now - ctrl.lastUserInteractMs;
+            if (!reducedMotion && idleMs > 4500 && !ctrl.userControlled) {
+              ctrl.spinRad += dt * (currentZoom > 1.45 ? 0.065 : 0.11);
+            }
           }
         }
 
@@ -712,6 +784,9 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
     e.currentTarget.setPointerCapture(e.pointerId);
     const ctrl = globeCtrlRef.current;
     ctrl.dragging = true;
+    ctrl.userControlled = true;
+    ctrl.lastTrackedYearsAgo = stateRef.current.yearsAgo;
+    ctrl.lastTrackedTab = stateRef.current.tab;
     ctrl.lastX = e.clientX;
     ctrl.lastY = e.clientY;
     ctrl.velSpin = 0;

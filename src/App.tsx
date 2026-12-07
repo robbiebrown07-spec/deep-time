@@ -253,6 +253,16 @@ export const App: React.FC = () => {
       </header>
 
       <main className="main-container">
+        {/* Compact Jan–Dec Cosmic Year Timeline — visible right alongside the main visual */}
+        <CosmicYearTimeline
+          yearsAgo={yearsAgo}
+          onJump={(targetYearsAgo, targetTab) => {
+            setIsPlaying(false);
+            setTab(targetTab);
+            setYearsAgo(clampYearsForTab(targetTab, targetYearsAgo));
+          }}
+        />
+
         {/* Cinematic Hero Stage + Plain-English Editorial Story */}
         <section className="hero-grid" aria-label="Visual stage and era story">
           {/* Left: Luminous Live Cosmos / Rotating Earth Canvas */}
@@ -390,16 +400,6 @@ export const App: React.FC = () => {
           scaleMode={scaleMode}
           metrics={metrics}
           onScrubYearsAgo={handleScrub}
-        />
-
-        {/* Actual Jan–Dec Cosmic Year Visual Timeline */}
-        <CosmicYearTimeline
-          yearsAgo={yearsAgo}
-          onJump={(targetYearsAgo, targetTab) => {
-            setIsPlaying(false);
-            setTab(targetTab);
-            setYearsAgo(clampYearsForTab(targetTab, targetYearsAgo));
-          }}
         />
       </main>
 

@@ -10,7 +10,7 @@ import {
   yearsAgoToProgress,
 } from './lib/timeScale';
 import { getMetricsAt, getStoryPhase, STORY_PHASES } from './data/timelineData';
-import { getPaleoContinentLabel } from './lib/planetTextures';
+import { getPaleoContinentLabel } from './lib/tectonicPlates';
 import { AppMark, DominantIcon } from './components/AppMark';
 import { CosmicStageCanvas } from './components/CosmicStageCanvas';
 import { DominantLifeInset } from './components/DominantLifeInset';

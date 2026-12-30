@@ -491,17 +491,45 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
           ctx.restore();
         }
 
-        // 5. Soft Drifting Orbital Cloud Wisps (lighter in Humanity mode so human dots pop!)
+        // Exact 3D front-hemisphere camera normal for razor-accurate backface culling!
+        const camLonRad = (ctrl.camLonDeg * Math.PI) / 180;
+        const camLatRad = (ctrl.camLatDeg * Math.PI) / 180;
+        const camVx = Math.cos(camLatRad) * Math.cos(camLonRad);
+        const camVy = Math.cos(camLatRad) * Math.sin(camLonRad);
+        const camVz = Math.sin(camLatRad);
+
+        const frontDot = (lonDeg: number, latDeg: number): number => {
+          const lo = (lonDeg * Math.PI) / 180;
+          const la = (latDeg * Math.PI) / 180;
+          const cl = Math.cos(la);
+          return cl * Math.cos(lo) * camVx + cl * Math.sin(lo) * camVy + Math.sin(la) * camVz;
+        };
+
+        // 5. Soft Feathered Orbital Cloud Wisps (backface-culled radial gradients — no hard circular discs!)
         if (hadeanFactor < 0.5) {
           ctx.save();
-          const cloudAlphaScale = (isHumanity ? 0.52 : 0.85) * (1 - snowballFactor * 0.45);
+          const cloudAlphaScale = (isHumanity ? 0.45 : 0.72) * (1 - snowballFactor * 0.45);
           for (let i = 0; i < clouds.length; i++) {
             const cl = clouds[i];
             const driftLon = cl.lon + (reducedMotion ? 0 : animTime * cl.speed);
-            ctx.fillStyle = `rgba(244, 248, 255, ${cl.opacity * cloudAlphaScale})`;
+            const nd = frontDot(driftLon, cl.lat);
+            if (nd <= 0.1) continue;
+            const pt = projection([driftLon, cl.lat]);
+            if (!pt) continue;
+            const rPx = (cl.radiusDeg / 90) * globeRadius * 1.45;
+            const fade = clamp((nd - 0.1) * 2.2, 0, 1) * cl.opacity * cloudAlphaScale;
+            ctx.save();
+            ctx.translate(pt[0], pt[1]);
+            ctx.scale(1.65, 0.52);
+            const cg = ctx.createRadialGradient(0, 0, 0, 0, 0, rPx);
+            cg.addColorStop(0, `rgba(244, 248, 255, ${fade})`);
+            cg.addColorStop(0.55, `rgba(240, 246, 255, ${fade * 0.35})`);
+            cg.addColorStop(1, 'rgba(240, 246, 255, 0)');
+            ctx.fillStyle = cg;
             ctx.beginPath();
-            pathGen(geoCircle().center([driftLon, cl.lat]).radius(cl.radiusDeg)());
+            ctx.arc(0, 0, rPx, 0, Math.PI * 2);
             ctx.fill();
+            ctx.restore();
           }
           ctx.restore();
         }
@@ -538,8 +566,8 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
         ctx.fillStyle = innerRim;
         ctx.fillRect(cx - globeRadius, cy - globeRadius, globeRadius * 2, globeRadius * 2);
 
-        // 7. Chicxulub Asteroid Impact Flash Ring at 66M years ago (real Yucatan coordinates!)
-        if (earthYearsAgo <= 67_200_000 && earthYearsAgo >= 64_500_000) {
+        // 7. Chicxulub Asteroid Impact Flash Ring at 66M years ago (real Yucatan coordinates, backface-culled!)
+        if (earthYearsAgo <= 67_200_000 && earthYearsAgo >= 64_500_000 && frontDot(-89.5, 21.4) > 0.04) {
           const impactIntensity = Math.sin(clamp((67_200_000 - earthYearsAgo) / 2_700_000, 0, 1) * Math.PI);
           const pt = projection([-89.5, 21.4]);
           if (pt) {
@@ -554,7 +582,7 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
           }
         }
 
-        // 8. LAYER C: GLOBAL HUMAN SPREAD DOTS & NIGHTTIME CITY LIGHTS (on Humanity tab!)
+        // 8. LAYER C: GLOBAL HUMAN SPREAD DOTS & NIGHTTIME CITY LIGHTS (strictly front-hemisphere culled!)
         const humanityLayerAlpha = clamp(currentZoom - 1.2, 0, 1) * 1.25;
         if (humanityLayerAlpha > 0.02 && currentYearsAgo <= 300_000) {
           ctx.save();
@@ -566,7 +594,10 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
             const dot = world.humanDots[i];
             if (currentYearsAgo > dot.arrivalYearsAgo) continue;
 
-            // geoOrthographic clips backside points automatically and returns null!
+            // Exact 3D front-hemisphere culling so backside continents NEVER bleed through the ocean!
+            const nd = frontDot(dot.lon, dot.lat);
+            if (nd <= 0.04) continue;
+
             const pt = projection([dot.lon, dot.lat]);
             if (!pt) continue;
 
@@ -575,8 +606,7 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
               0.18,
               1
             );
-            const distFromCenter = Math.hypot(pt[0] - cx, pt[1] - cy) / globeRadius;
-            const limbFade = clamp((1 - distFromCenter) * 4.5, 0, 1);
+            const limbFade = clamp((nd - 0.04) * 3.8, 0, 1);
             const alpha = humanityLayerAlpha * settleAge * limbFade;
 
             const glowR = (3.6 + densityRamp * 4.8) * dot.densityWeight;
@@ -595,16 +625,19 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
             ctx.fill();
           }
 
-          // Modern Connected Age golden city hubs bloom over last 350 years
+          // Modern Connected Age golden city hubs (strictly front-hemisphere culled!)
           const cityFactor = clamp((350 - currentYearsAgo) / 350, 0, 1);
           if (cityFactor > 0.02) {
             for (const hub of world.cityHubs) {
+              const nd = frontDot(hub.lon, hub.lat);
+              if (nd <= 0.04) continue;
               const pt = projection([hub.lon, hub.lat]);
               if (!pt) continue;
+              const limbFade = clamp((nd - 0.04) * 3.5, 0, 1);
               const r = 7 + hub.intensity * 8;
               const cg = ctx.createRadialGradient(pt[0], pt[1], 0, pt[0], pt[1], r);
-              cg.addColorStop(0, `rgba(255, 236, 178, ${cityFactor * hub.intensity * 0.72})`);
-              cg.addColorStop(0.45, `rgba(248, 172, 86, ${cityFactor * hub.intensity * 0.3})`);
+              cg.addColorStop(0, `rgba(255, 236, 178, ${cityFactor * hub.intensity * limbFade * 0.72})`);
+              cg.addColorStop(0.45, `rgba(248, 172, 86, ${cityFactor * hub.intensity * limbFade * 0.3})`);
               cg.addColorStop(1, 'rgba(248, 172, 86, 0)');
               ctx.fillStyle = cg;
               ctx.beginPath();

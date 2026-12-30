@@ -692,9 +692,9 @@ export function renderCosmos3D(
 
   // 8. Pale Blue Dot Editorial Callout locked onto the orbiting Orion Arm of our 3D Milky Way!
   if (yearsAgo <= 4_540_000_000 && wMilkyWay > 0.35) {
-    const earthArmAngle = 0.72 + spinT * 0.14;
-    const ex0 = Math.cos(earthArmAngle) * 0.5;
-    const ez0 = Math.sin(earthArmAngle) * 0.5;
+    const earthArmAngle = 0.32 + spinT * 0.14;
+    const ex0 = Math.cos(earthArmAngle) * 0.62;
+    const ez0 = Math.sin(earthArmAngle) * 0.62;
     const mwTilt = 0.56;
     const ep = project3D(
       { x: ex0, y: ez0 * Math.sin(mwTilt), z: ez0 * Math.cos(mwTilt) },
@@ -707,13 +707,19 @@ export function renderCosmos3D(
     );
     if (ep.visible) {
       const pulse = reducedMotion ? 1 : 0.85 + 0.15 * Math.sin(animTime * 2.4);
+      const dirX = ep.sx >= cx ? 1 : -1;
+      const elbowX = ep.sx + dirX * 26;
+      const elbowY = ep.sy - 28;
+      const labelW = 74;
+      const pillX = dirX > 0 ? elbowX : elbowX - labelW;
+
       ctx.save();
       ctx.globalAlpha = opacity * clamp(wMilkyWay * 1.2, 0, 1);
 
-      ctx.strokeStyle = 'rgba(88, 196, 168, 0.88)';
+      ctx.strokeStyle = 'rgba(88, 196, 168, 0.9)';
       ctx.lineWidth = 1.3;
       ctx.beginPath();
-      ctx.arc(ep.sx, ep.sy, 12 * pulse, 0, Math.PI * 2);
+      ctx.arc(ep.sx, ep.sy, 11.5 * pulse, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.fillStyle = '#9cf5de';
@@ -721,17 +727,27 @@ export function renderCosmos3D(
       ctx.arc(ep.sx, ep.sy, 3.2, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = 'rgba(243, 239, 230, 0.65)';
+      ctx.strokeStyle = 'rgba(243, 239, 230, 0.6)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(ep.sx + 10, ep.sy - 9);
-      ctx.lineTo(ep.sx + 32, ep.sy - 28);
-      ctx.lineTo(ep.sx + 102, ep.sy - 28);
+      ctx.moveTo(ep.sx + dirX * 9, ep.sy - 8);
+      ctx.lineTo(elbowX, elbowY);
+      ctx.stroke();
+
+      // Crisp dark pill backing for 100% legibility anywhere over the galaxy
+      ctx.fillStyle = 'rgba(7, 10, 16, 0.82)';
+      ctx.strokeStyle = 'rgba(88, 196, 168, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(pillX, elbowY - 12, labelW, 20, 10);
+      ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#f3efe6';
-      ctx.font = '600 10.5px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('OUR EARTH', ep.sx + 36, ep.sy - 34);
+      ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('OUR EARTH', pillX + labelW * 0.5, elbowY + 1.5);
+      ctx.textAlign = 'start';
       ctx.restore();
     }
   }

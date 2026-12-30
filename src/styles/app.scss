@@ -350,29 +350,92 @@ kbd {
   pointer-events: none;
 }
 
-.stage-hud-bottom {
+/* Always-Visible On-Stage Cinema Play Controls (zero scrolling needed on phone or desktop) */
+.stage-player-bar {
   position: absolute;
   bottom: 16px;
   left: 16px;
-  pointer-events: auto;
-}
-
-.stage-cal-pill {
+  z-index: 6;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: var(--radius-pill);
-  background: rgba(7, 9, 13, 0.74);
-  border: 1px solid var(--line);
-  font-size: 12px;
-  color: var(--ink-2);
-  backdrop-filter: blur(8px);
+  gap: 7px;
+}
 
-  strong {
-    font-family: var(--font-mono);
-    font-weight: 500;
+.stage-play-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px;
+  min-height: 40px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: var(--accent);
+  color: #0b0d12;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  transition: transform var(--dur-fast) var(--ease), filter var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease);
+
+  &:hover {
+    filter: brightness(1.08);
+    transform: translateY(-1px);
+  }
+
+  &.is-playing {
+    background: rgba(11, 15, 23, 0.82);
     color: var(--ink);
+    border-color: rgba(243, 239, 230, 0.28);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+}
+
+.stage-speed-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 11px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(243, 239, 230, 0.22);
+  background: rgba(11, 15, 23, 0.78);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+
+  &:hover {
+    border-color: var(--accent);
+  }
+}
+
+/* Whisper-thin cinema progress hairline along the bottom edge of the visual stage */
+.stage-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(243, 239, 230, 0.08);
+  pointer-events: none;
+  z-index: 6;
+}
+
+.stage-progress-fill {
+  height: 100%;
+  transition: width 80ms linear;
+
+  &--universe {
+    background: linear-gradient(90deg, rgba(230, 185, 106, 0.6), #e6b96a);
+  }
+  &--life {
+    background: linear-gradient(90deg, rgba(88, 196, 168, 0.6), #58c4a8);
+  }
+  &--humanity {
+    background: linear-gradient(90deg, rgba(235, 138, 90, 0.6), #eb8a5a);
   }
 }
 
@@ -2017,8 +2080,15 @@ kbd {
     }
   }
 
-  .stage-hud-bottom {
-    display: none;
+  .stage-player-bar {
+    bottom: 12px;
+    left: 12px;
+  }
+
+  .stage-play-btn {
+    padding: 8px 14px;
+    min-height: 38px;
+    font-size: 12.5px;
   }
 
   .dec31-mini-bar {

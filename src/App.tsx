@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, CalendarSearch, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+import { CalendarSearch, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import { ScaleMode, TabId } from './types';
 import {
   clamp,
   clampYearsForTab,
   formatTimeAgo,
-  getCosmicCalendar,
   progressToYearsAgo,
   TAB_BOUNDS,
   yearsAgoToProgress,
@@ -184,7 +183,6 @@ export const App: React.FC = () => {
   const phaseIdx = tabPhases.findIndex((p) => p.id === phase.id);
   const metrics = useMemo(() => getMetricsAt(yearsAgo), [yearsAgo]);
   const timeDisplay = useMemo(() => formatTimeAgo(yearsAgo), [yearsAgo]);
-  const cosmicCal = useMemo(() => getCosmicCalendar(yearsAgo), [yearsAgo]);
 
   const handleTogglePlay = () => {
     setIsPlaying((playing) => {
@@ -271,7 +269,11 @@ export const App: React.FC = () => {
             <CosmicStageCanvas
               tab={tab}
               yearsAgo={yearsAgo}
+              progress={yearsAgoToProgress(tab, yearsAgo, scaleMode)}
               isPlaying={isPlaying}
+              speed={speed}
+              onTogglePlay={handleTogglePlay}
+              onCycleSpeed={() => setSpeedIdx((i) => (i + 1) % SPEEDS.length)}
               onZoomIntoEarth={() => handleSelectTab('life')}
               onZoomIntoHumanity={() => handleSelectTab('humanity')}
             />
@@ -285,14 +287,6 @@ export const App: React.FC = () => {
                   ? `${getPaleoContinentLabel(yearsAgo)} · ${Math.round(metrics.earthTempC)}°C`
                   : `Planet Earth · ${metrics.continentsSettled} of 6 Continents Settled`}
               </span>
-            </div>
-
-            <div className="stage-hud-bottom">
-              <div className="stage-cal-pill" title="If all 13.8 billion years were compressed into 1 single year (Jan 1 = Big Bang, Dec 31 Midnight = Today)">
-                <Calendar size={13} />
-                <span>Cosmic Year:</span>
-                <strong>{cosmicCal.full}</strong>
-              </div>
             </div>
 
             {/* Dominant Life Form museum specimen inset (appears once life forms on Earth) */}

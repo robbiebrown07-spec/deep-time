@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Move } from 'lucide-react';
+import { Move, Pause, Play } from 'lucide-react';
 import { TabId } from '../types';
 import { getPlanetMaps, MAP_H, MAP_W, projectLatLonToSphere, sampleMapBilinear } from '../lib/planetTextures';
 import { getCosmosPlates } from '../lib/cosmosPlates';
@@ -8,15 +8,19 @@ import { clamp } from '../lib/timeScale';
 interface CosmicStageCanvasProps {
   tab: TabId;
   yearsAgo: number;
+  progress: number;
   isPlaying: boolean;
+  speed: number;
+  onTogglePlay: () => void;
+  onCycleSpeed: () => void;
   onZoomIntoEarth: () => void;
   onZoomIntoHumanity: () => void;
 }
 
-interface Star {
-  x: number;
-  y: number;
-  depth: number;
+interface FlyStar {
+  x: number; // -1..1
+  y: number; // -1..1
+  z: number; // 0.05..1 (depth toward viewer)
   size: number;
   hue: string;
   twinkleOffset: number;
@@ -24,8 +28,8 @@ interface Star {
 
 const GLOBE_BUF = 320;
 
-function createStars(count: number): Star[] {
-  const stars: Star[] = [];
+function createFlyStars(count: number): FlyStar[] {
+  const stars: FlyStar[] = [];
   const palette = ['#f7f3e8', '#d4e6ff', '#ffe2ad', '#bfd8ff', '#ffffff'];
   for (let i = 0; i < count; i++) {
     const s1 = Math.sin(i * 12.9898 + 4.1414) * 43758.5453;
@@ -35,10 +39,10 @@ function createStars(count: number): Star[] {
     const r2 = s2 - Math.floor(s2);
     const r3 = s3 - Math.floor(s3);
     stars.push({
-      x: r1 * 2 - 1,
-      y: r2 * 2 - 1,
-      depth: 0.25 + r3 * 0.95,
-      size: 0.45 + Math.pow(r3, 2.8) * 1.75,
+      x: (r1 * 2 - 1) * 1.15,
+      y: (r2 * 2 - 1) * 1.15,
+      z: 0.08 + r3 * 0.92,
+      size: 0.45 + Math.pow(r3, 2.5) * 1.65,
       hue: palette[i % palette.length],
       twinkleOffset: r1 * Math.PI * 2,
     });
@@ -55,18 +59,23 @@ function smoothstepRange(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Draw an observatory plate in crisp object-fit:cover with subtle expansion scale & parallax offset */
-function drawCoverPlate(
+/**
+ * Draw an observatory plate in continuous cinematic motion (cover fit + forward camera dolly
+ * + gentle orbital roll + optical screen compositing so epochs melt seamlessly into one another).
+ */
+function drawCinematicPlate(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
   w: number,
   h: number,
   alpha: number,
   scale: number,
+  rotationRad: number,
   offsetX = 0,
-  offsetY = 0
+  offsetY = 0,
+  composite: GlobalCompositeOperation = 'screen'
 ) {
-  if (alpha <= 0.005 || !img.complete || img.naturalWidth === 0) return;
+  if (alpha <= 0.004 || !img.complete || img.naturalWidth === 0) return;
   const imgAspect = img.naturalWidth / img.naturalHeight;
   const boxAspect = w / h;
   let drawW: number;
@@ -78,72 +87,45 @@ function drawCoverPlate(
     drawH = h * scale;
     drawW = h * imgAspect * scale;
   }
-  const dx = (w - drawW) * 0.5 + offsetX;
-  const dy = (h - drawH) * 0.5 + offsetY;
 
   ctx.save();
+  ctx.globalCompositeOperation = composite;
   ctx.globalAlpha = clamp(alpha, 0, 1);
+  ctx.translate(w * 0.5 + offsetX, h * 0.5 + offsetY);
+  if (Math.abs(rotationRad) > 0.0001) {
+    ctx.rotate(rotationRad);
+  }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, dx, dy, drawW, drawH);
+  ctx.drawImage(img, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
   ctx.restore();
 }
 
 function wrapAngleDelta(delta: number): number {
-  let d = ((delta + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+  let d = (((delta + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
   if (d < -Math.PI) d += Math.PI * 2;
   return d;
 }
 
-/**
- * Returns the geographic landmass (lat, lon) that should face the viewer at a given moment,
- * or null if the globe should gently spin freely to showcase the whole planet.
- */
 function getTargetGlobeFocus(tab: TabId, yearsAgo: number): { lat: number; lon: number } | null {
   if (tab === 'life') {
-    // Chicxulub Asteroid Impact (67.5M - 63.5M) -> frame Yucatan Peninsula, Mexico
-    if (yearsAgo <= 67_500_000 && yearsAgo >= 63_500_000) {
-      return { lat: 21, lon: -89.5 };
-    }
-    // Cretaceous Earth (150M - 68M) -> showcase narrow Atlantic, Western Interior Seaway & island India
-    if (yearsAgo <= 160_000_000 && yearsAgo > 67_500_000) {
-      return { lat: 14, lon: -28 };
-    }
-    // Pangaea Supercontinent (300M - 180M) -> frame C-shaped Pangaea & Tethys Ocean
-    if (yearsAgo <= 310_000_000 && yearsAgo > 180_000_000) {
-      return { lat: 4, lon: 18 };
-    }
-    // Gondwana & Equatorial Seas (550M - 340M) -> tilt south to reveal giant southern Gondwana + equatorial Laurentia
-    if (yearsAgo <= 560_000_000 && yearsAgo > 330_000_000) {
-      return { lat: -22, lon: 16 };
-    }
-    // Rodinia Supercontinent (1.1B - 740M) -> frame equatorial Rodinia assembly
-    if (yearsAgo <= 1_150_000_000 && yearsAgo > 730_000_000) {
-      return { lat: 6, lon: -8 };
-    }
-    // Early hominins emerging in Africa (< 4M ya on Life tab)
-    if (yearsAgo <= 4_000_000 && yearsAgo > 300_000) {
-      return { lat: 4, lon: 28 };
-    }
+    if (yearsAgo <= 67_500_000 && yearsAgo >= 63_500_000) return { lat: 21, lon: -89.5 };
+    if (yearsAgo <= 160_000_000 && yearsAgo > 67_500_000) return { lat: 14, lon: -28 };
+    if (yearsAgo <= 310_000_000 && yearsAgo > 180_000_000) return { lat: 4, lon: 18 };
+    if (yearsAgo <= 560_000_000 && yearsAgo > 330_000_000) return { lat: -22, lon: 16 };
+    if (yearsAgo <= 1_150_000_000 && yearsAgo > 730_000_000) return { lat: 6, lon: -8 };
+    if (yearsAgo <= 4_000_000 && yearsAgo > 300_000) return { lat: 4, lon: 28 };
     return null;
   }
 
   if (tab === 'humanity') {
-    // Dawn of Homo sapiens -> East & Southern Africa
     if (yearsAgo > 105_000) return { lat: 2, lon: 26 };
-    // Out of Africa -> Northeast Africa, Arabia & South Asia
     if (yearsAgo > 58_000) return { lat: 18, lon: 56 };
-    // Spread across Asia, Indonesia & Australia
     if (yearsAgo > 36_000) return { lat: 6, lon: 108 };
-    // Last Ice Age & Crossing Beringia into the Americas
     if (yearsAgo > 12_500) return { lat: 24, lon: -102 };
-    // Dawn of Farming & First Writing -> Fertile Crescent, Nile & Eurasia
     if (yearsAgo > 3_500) return { lat: 30, lon: 42 };
-    // Classical & Medieval Worlds -> Mediterranean, Silk Road & Eurasia
     if (yearsAgo > 1_200) return { lat: 30, lon: 34 };
-    // Polynesian Voyages / Global Voyages -> Atlantic / Global view
     if (yearsAgo > 260) return { lat: 16, lon: -24 };
-    // Present / Connected Age -> gently rotate so all hemispheres & city lights shine
     return null;
   }
 
@@ -153,23 +135,25 @@ function getTargetGlobeFocus(tab: TabId, yearsAgo: number): { lat: number; lon: 
 export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
   tab,
   yearsAgo,
+  progress,
   isPlaying,
+  speed,
+  onTogglePlay,
+  onCycleSpeed,
   onZoomIntoEarth,
   onZoomIntoHumanity,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const stateRef = useRef({ tab, yearsAgo, isPlaying });
-  stateRef.current = { tab, yearsAgo, isPlaying };
+  const stateRef = useRef({ tab, yearsAgo, isPlaying, speed });
+  stateRef.current = { tab, yearsAgo, isPlaying, speed };
 
   const [isDraggingGlobe, setIsDraggingGlobe] = useState(false);
   const [hasSpunGlobe, setHasSpunGlobe] = useState(false);
 
-  // Subtle interactive pointer parallax for deep space
   const parallaxRef = useRef({ targetX: 0, targetY: 0, curX: 0, curY: 0 });
 
-  // Interactive 2-axis globe spin state + automatic era focus tracking
   const globeCtrlRef = useRef({
-    spinRad: -0.45, // Faces Africa cleanly by default
+    spinRad: -0.45,
     tiltRad: -0.04,
     velSpin: 0,
     velTilt: 0,
@@ -190,7 +174,7 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
 
     const maps = getPlanetMaps();
     const cosmosPlates = getCosmosPlates();
-    const stars = createStars(280);
+    const flyStars = createFlyStars(240);
 
     const globeCanvas = document.createElement('canvas');
     globeCanvas.width = GLOBE_BUF;
@@ -201,6 +185,7 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let rafId = 0;
     let animTime = 0;
+    let flightClock = 0; // Continuous forward motion accumulator (accelerates gently while playing!)
     let lastTs = performance.now();
 
     const targetZoomFor = (t: TabId) => (t === 'universe' ? 0 : t === 'life' ? 1 : 2);
@@ -231,7 +216,6 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
           ? Math.sin(clamp((67_500_000 - yearsAgoNow) / 4_000_000, 0, 1) * Math.PI)
           : 0;
 
-      // Select the two surrounding paleogeographic tectonic fields once per frame (zero per-pixel branching!)
       let fieldA = maps.modernField;
       let fieldB = maps.modernField;
       let fieldBlend = 0;
@@ -265,7 +249,7 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
           ? 0.2
           : yearsAgoNow < 34_000_000
           ? 0.14
-          : 0.02; // Warm ice-free Cretaceous/Mesozoic poles!
+          : 0.02;
 
       const cityLightFactor = isHumanity ? clamp((350 - yearsAgoNow) / 350, 0, 1) : 0;
 
@@ -320,7 +304,6 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
             const fB = fieldBlend > 0.001 ? sampleMapBilinear(fieldB, uFloat, vFloat) : fA;
             const rawField = lerp(fA, fB, fieldBlend);
             const cNoise = sampleMapBilinear(maps.coastNoise, uFloat, vFloat);
-            // Add realistic organic fractal peninsulas & bays to ancient supercontinents
             const organicField = rawField + (cNoise - 0.5) * 0.22 * (1 - exactModernBlend);
             const paleoMask = clamp((organicField - 0.45) * 14, 0, 1);
             const paleoShelf = clamp((organicField - 0.24) * 3.1, 0, 1);
@@ -383,7 +366,6 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
             const forestG = lerp(98, 86, boreal);
             const forestB = lerp(52, 62, boreal);
 
-            // Warm interior desert band on Pangaea & modern subtropical deserts
             const pangaeaInteriorArid =
               yearsAgoNow > 160_000_000 && yearsAgoNow < 300_000_000
                 ? clamp(1 - Math.abs(absLat - 0.28) * 3.8, 0, 1) * 0.55
@@ -477,11 +459,25 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
     const renderFrame = (now: number) => {
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
+
+      const { tab: activeTab, yearsAgo: currentYearsAgo, isPlaying: playingNow, speed: playSpeed } = stateRef.current;
+
       if (!reducedMotion) {
         animTime += dt;
-      }
+        // Continuous forward flight clock: smooth gentle drift when idle, crisp documentary fly-through when playing!
+        const flyRate = playingNow ? 0.09 * playSpeed : 0.014;
+        flightClock += dt * flyRate;
 
-      const { tab: activeTab, yearsAgo: currentYearsAgo } = stateRef.current;
+        // Advance continuous 3D parallax starfield seamlessly across all eras & camera zooms
+        const starSpeed = playingNow ? 0.075 * playSpeed : 0.012;
+        for (let i = 0; i < flyStars.length; i++) {
+          const st = flyStars[i];
+          st.z -= dt * starSpeed;
+          if (st.z <= 0.04) {
+            st.z += 0.96;
+          }
+        }
+      }
 
       const rect = canvas.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -500,150 +496,193 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
       const cy = h * 0.5;
       const minDim = Math.min(w, h);
 
+      // Cinematic eased camera zoom between Universe (0) -> Life on Earth (1) -> Humanity (2)
       const targetZoom = targetZoomFor(activeTab);
       if (reducedMotion) {
         currentZoom = targetZoom;
       } else {
-        currentZoom += (targetZoom - currentZoom) * Math.min(1, dt * 6.5);
+        // Smoother, slightly slower cinematic dive so zooming into Earth feels like a continuous film shot
+        currentZoom += (targetZoom - currentZoom) * Math.min(1, dt * 3.6);
       }
 
-      // Smooth pointer parallax
       const pRef = parallaxRef.current;
       pRef.curX += (pRef.targetX - pRef.curX) * Math.min(1, dt * 4);
       pRef.curY += (pRef.targetY - pRef.curY) * Math.min(1, dt * 4);
 
-      // 1. Deep pitch-obsidian space backdrop
+      // 1. Deep obsidian space backdrop
       ctx.fillStyle = '#04060a';
       ctx.fillRect(0, 0, w, h);
 
       // =====================================================================
-      // LAYER A: OBSERVATORY-GRADE HYBRID UNIVERSE STAGE
-      // Smoothly transitions across Big Bang -> Cosmic Web -> Cosmic Dawn ->
-      // JWST Ultra Deep Field -> Birth of Solar System -> Milky Way Deep Field
+      // LAYER A: CONTINUOUS CINEMATIC UNIVERSE FLY-THROUGH
+      // Wide optical 'screen' dissolves + forward camera dolly + orbital roll
+      // so every cosmic epoch flows organically like one unbroken BBC film!
       // =====================================================================
-      const universeOpacity = clamp(1 - currentZoom * 1.18, 0, 1);
-      if (universeOpacity > 0.01) {
+      const universeOpacity = clamp(1 - Math.pow(clamp(currentZoom, 0, 1), 1.35) * 1.12, 0, 1);
+      if (universeOpacity > 0.006) {
         ctx.save();
-        const zoomScale = 1 + currentZoom * 2.2;
+        // When diving from Universe -> Life on Earth, fly straight forward into the Milky Way / Solar System!
+        const diveScale = 1 + Math.pow(clamp(currentZoom, 0, 1), 1.45) * 3.4;
         ctx.translate(cx, cy);
-        ctx.scale(zoomScale, zoomScale);
+        ctx.scale(diveScale, diveScale);
         ctx.translate(-cx, -cy);
-        ctx.globalAlpha = universeOpacity;
 
-        // Subtle continuous breathing/expansion drift so space feels vast and alive
-        const gentleDrift = reducedMotion ? 0 : Math.sin(animTime * 0.14) * 0.018;
         const pxOff = pRef.curX * 14;
         const pyOff = pRef.curY * 10;
-
-        // Compute smooth overlapping weights for all 5 observatory cosmic plates
-        // (Remember: larger yearsAgo = earlier in time!)
         const y = currentYearsAgo;
 
-        // 1. Big Bang & Primordial Plasma Flash (13.8B -> 13.798B)
-        const bigBangWeight = smoothstepRange(13_785_000_000, 13_799_800_000, y);
+        // Wide, overlapping optical dissolve weights across all 6 cosmic epochs
+        // Big Bang singularity melts smoothly into the Cosmic Web
+        const bigBangWeight = smoothstepRange(13_770_000_000, 13_799_850_000, y);
 
-        // 2. Cosmic Web (Dark Ages & early filament assembly: 13.799B -> 13.52B)
-        const webIn = smoothstepRange(13_799_900_000, 13_795_000_000, y);
-        const webOut = 1 - smoothstepRange(13_580_000_000, 13_380_000_000, y);
+        // Cosmic Web emerges early out of the cooling golden plasma and lingers underneath Cosmic Dawn
+        const webIn = smoothstepRange(13_799_920_000, 13_785_000_000, y);
+        const webOut = 1 - smoothstepRange(13_540_000_000, 13_180_000_000, y);
         const webWeight = webIn * webOut;
 
-        // 3. Cosmic Dawn (First Population III Stars: 13.62B -> 12.8B)
-        const dawnIn = smoothstepRange(13_640_000_000, 13_520_000_000, y);
-        const dawnOut = 1 - smoothstepRange(13_220_000_000, 12_700_000_000, y);
+        // Cosmic Dawn blue supergiants ignite right inside the Cosmic Web nodes and bloom into galaxies
+        const dawnIn = smoothstepRange(13_680_000_000, 13_480_000_000, y);
+        const dawnOut = 1 - smoothstepRange(13_180_000_000, 12_200_000_000, y);
         const dawnWeight = dawnIn * dawnOut;
 
-        // 4. JWST Ultra Deep Field (Age of Galaxies & Cosmic Noon: 13.2B -> 5.2B)
-        const deepIn = smoothstepRange(13_250_000_000, 12_650_000_000, y);
-        const deepOut = 1 - smoothstepRange(5_600_000_000, 4_850_000_000, y);
+        // JWST Ultra Deep Field emerges organically out of Cosmic Dawn and flies forward across 8B years
+        const deepIn = smoothstepRange(13_320_000_000, 12_400_000_000, y);
+        const deepOut = 1 - smoothstepRange(6_200_000_000, 4_650_000_000, y);
         const deepWeight = deepIn * deepOut;
 
-        // 5. Birth of Our Solar System (Protoplanetary Disk: 5.4B -> 4.15B, peaking at 4.6B)
-        const solarIn = smoothstepRange(5_400_000_000, 4_750_000_000, y);
-        const solarOut = 1 - smoothstepRange(4_450_000_000, 3_950_000_000, y);
+        // Solar System Protoplanetary Disk swells smoothly out of the deep field around 4.6B ya
+        const solarIn = smoothstepRange(6_000_000_000, 4_780_000_000, y);
+        const solarOut = 1 - smoothstepRange(4_450_000_000, 3_400_000_000, y);
         const solarWeight = solarIn * solarOut;
 
-        // 6. Our Milky Way & Expanding Local Cosmos (4.45B -> Present)
-        const mwWeight = smoothstepRange(4_480_000_000, 3_900_000_000, y);
+        // Milky Way & Expanding Local Cosmos glides smoothly from the Solar System outward to Today
+        const mwWeight = smoothstepRange(4_560_000_000, 3_500_000_000, y);
 
-        // Draw active observatory plates with subtle continuous expansion scale!
-        if (webWeight > 0.005) {
-          const webExpand = 1.04 + clamp((13_800_000_000 - y) / 400_000_000, 0, 1) * 0.14 + gentleDrift;
-          drawCoverPlate(ctx, cosmosPlates.web, w, h, webWeight * 0.92, webExpand, pxOff * 0.7, pyOff * 0.7);
+        // Continuous forward dolly + gentle continuous orbital roll per epoch
+        const microRoll = reducedMotion ? 0 : Math.sin(flightClock * 0.9) * 0.045;
+
+        if (webWeight > 0.004) {
+          const webT = clamp((13_800_000_000 - y) / 620_000_000, 0, 1);
+          const scale = 1.02 + webT * 0.28 + (flightClock % 0.12) * 0.15;
+          drawCinematicPlate(
+            ctx,
+            cosmosPlates.web,
+            w,
+            h,
+            universeOpacity * webWeight * 0.94,
+            scale,
+            -0.03 + webT * 0.07 + microRoll,
+            pxOff * 0.65,
+            pyOff * 0.65,
+            'screen'
+          );
         }
 
-        if (dawnWeight > 0.005) {
-          const dawnScale = 1.05 + clamp((13_640_000_000 - y) / 900_000_000, 0, 1) * 0.1 + gentleDrift;
-          drawCoverPlate(ctx, cosmosPlates.dawn, w, h, dawnWeight, dawnScale, pxOff * 0.9, pyOff * 0.9);
+        if (dawnWeight > 0.004) {
+          const dawnT = clamp((13_680_000_000 - y) / 1_480_000_000, 0, 1);
+          const scale = 1.02 + dawnT * 0.26;
+          drawCinematicPlate(
+            ctx,
+            cosmosPlates.dawn,
+            w,
+            h,
+            universeOpacity * dawnWeight,
+            scale,
+            0.04 - dawnT * 0.08 + microRoll * 0.8,
+            pxOff * 0.85,
+            pyOff * 0.85,
+            'screen'
+          );
         }
 
-        if (deepWeight > 0.005) {
-          // Real radial expansion feel as the universe grows across 7 billion years!
-          const deepExpand = 1.03 + clamp((13_200_000_000 - y) / 8_200_000_000, 0, 1) * 0.2 + gentleDrift;
-          drawCoverPlate(ctx, cosmosPlates.deepfield, w, h, deepWeight, deepExpand, pxOff, pyOff);
+        if (deepWeight > 0.004) {
+          const deepT = clamp((13_320_000_000 - y) / 8_670_000_000, 0, 1);
+          const scale = 1.02 + deepT * 0.34;
+          drawCinematicPlate(
+            ctx,
+            cosmosPlates.deepfield,
+            w,
+            h,
+            universeOpacity * deepWeight,
+            scale,
+            -0.02 + deepT * 0.06 - microRoll * 0.7,
+            pxOff,
+            pyOff,
+            'screen'
+          );
         }
 
-        if (solarWeight > 0.005) {
-          const solarScale = 1.06 + (reducedMotion ? 0 : Math.sin(animTime * 0.2) * 0.02);
-          drawCoverPlate(ctx, cosmosPlates.solarBirth, w, h, solarWeight, solarScale, pxOff * 0.8, pyOff * 0.8);
+        if (solarWeight > 0.004) {
+          const solarT = clamp((6_000_000_000 - y) / 2_600_000_000, 0, 1);
+          const scale = 1.02 + solarT * 0.24;
+          drawCinematicPlate(
+            ctx,
+            cosmosPlates.solarBirth,
+            w,
+            h,
+            universeOpacity * solarWeight,
+            scale,
+            -0.04 + solarT * 0.09 + microRoll * 0.6,
+            pxOff * 0.8,
+            pyOff * 0.8,
+            'screen'
+          );
         }
 
-        if (mwWeight > 0.005) {
-          const mwExpand = 1.04 + clamp((4_540_000_000 - y) / 4_540_000_000, 0, 1) * 0.1 + gentleDrift;
-          drawCoverPlate(ctx, cosmosPlates.milkyway, w, h, mwWeight, mwExpand, pxOff * 0.85, pyOff * 0.85);
+        if (mwWeight > 0.004) {
+          const mwT = clamp((4_560_000_000 - y) / 4_560_000_000, 0, 1);
+          const scale = 1.03 + mwT * 0.2;
+          drawCinematicPlate(
+            ctx,
+            cosmosPlates.milkyway,
+            w,
+            h,
+            universeOpacity * mwWeight,
+            scale,
+            0.02 - mwT * 0.05 + microRoll * 0.5,
+            pxOff * 0.85,
+            pyOff * 0.85,
+            'screen'
+          );
         }
 
-        // Live incandescent Big Bang singularity & golden plasma inflation overlay (13.8B -> 13.79B)
-        if (bigBangWeight > 0.005) {
-          const flashExpand = clamp((13_800_000_000 - y) / 14_000_000, 0.04, 1);
-          const rOuter = minDim * (0.18 + flashExpand * 0.68);
+        // Live incandescent Big Bang singularity & golden plasma expansion (13.8B -> 13.77B)
+        if (bigBangWeight > 0.004) {
+          const flashExpand = clamp((13_800_000_000 - y) / 24_000_000, 0.04, 1);
+          const rOuter = minDim * (0.2 + flashExpand * 0.75);
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
           const bbGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rOuter);
-          bbGrad.addColorStop(0, `rgba(255, 253, 246, ${bigBangWeight})`);
-          bbGrad.addColorStop(0.18, `rgba(255, 228, 164, ${bigBangWeight * 0.95})`);
-          bbGrad.addColorStop(0.45, `rgba(232, 146, 74, ${bigBangWeight * 0.52})`);
-          bbGrad.addColorStop(0.78, `rgba(116, 62, 34, ${bigBangWeight * 0.22})`);
+          bbGrad.addColorStop(0, `rgba(255, 253, 246, ${universeOpacity * bigBangWeight})`);
+          bbGrad.addColorStop(0.2, `rgba(255, 228, 164, ${universeOpacity * bigBangWeight * 0.94})`);
+          bbGrad.addColorStop(0.48, `rgba(232, 146, 74, ${universeOpacity * bigBangWeight * 0.52})`);
+          bbGrad.addColorStop(0.8, `rgba(116, 62, 34, ${universeOpacity * bigBangWeight * 0.22})`);
           bbGrad.addColorStop(1, 'rgba(4, 6, 10, 0)');
           ctx.fillStyle = bbGrad;
           ctx.beginPath();
           ctx.arc(cx, cy, rOuter, 0, Math.PI * 2);
           ctx.fill();
 
-          // Delicate inflationary horizon rings
           for (let ring = 0; ring < 3; ring++) {
-            const rr = rOuter * (0.38 + ring * 0.24 + (reducedMotion ? 0 : (animTime * 0.045) % 0.16));
-            ctx.strokeStyle = `rgba(255, 236, 192, ${bigBangWeight * (0.26 - ring * 0.07)})`;
+            const rr = rOuter * (0.36 + ring * 0.24 + (reducedMotion ? 0 : (animTime * 0.05) % 0.16));
+            ctx.strokeStyle = `rgba(255, 236, 192, ${universeOpacity * bigBangWeight * (0.24 - ring * 0.065)})`;
             ctx.lineWidth = 1.1;
             ctx.beginPath();
             ctx.arc(cx, cy, rr, 0, Math.PI * 2);
             ctx.stroke();
           }
+          ctx.restore();
         }
 
-        // Subtle live foreground twinkling stars for continuous depth motion across all plates
-        const fgStarsAlpha = clamp((13_680_000_000 - y) / 300_000_000, 0, 1) * 0.55;
-        if (fgStarsAlpha > 0.02) {
-          for (let i = 0; i < 90; i++) {
-            const s = stars[i];
-            const sx = cx + s.x * w * 0.54 + pxOff * s.depth * 0.6;
-            const sy = cy + s.y * h * 0.54 + pyOff * s.depth * 0.6;
-            const twinkle = reducedMotion ? 0.8 : 0.45 + 0.55 * Math.sin(animTime * 1.6 + s.twinkleOffset);
-            ctx.globalAlpha = universeOpacity * fgStarsAlpha * twinkle * 0.7;
-            ctx.fillStyle = s.hue;
-            ctx.beginPath();
-            ctx.arc(sx, sy, s.size * 0.9, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          ctx.globalAlpha = universeOpacity;
-        }
-
-        // Soft cinematic dark radial edge vignette so HUD pills stay razor-legible
-        const vig = ctx.createRadialGradient(cx, cy, minDim * 0.36, cx, cy, Math.max(w, h) * 0.72);
+        // Soft cinematic dark vignette so HUD pills stay crisp
+        const vig = ctx.createRadialGradient(cx, cy, minDim * 0.36, cx, cy, Math.max(w, h) * 0.74);
         vig.addColorStop(0, 'rgba(4, 6, 10, 0)');
-        vig.addColorStop(1, 'rgba(4, 6, 10, 0.58)');
+        vig.addColorStop(1, `rgba(4, 6, 10, ${0.56 * universeOpacity})`);
         ctx.fillStyle = vig;
         ctx.fillRect(0, 0, w, h);
 
-        // Pale Blue Dot Editorial Callout on the Orion Arm of the Milky Way (4.54B -> Present)
-        if (y <= 4_540_000_000 && mwWeight > 0.25) {
+        // Pale Blue Dot callout on the Orion Arm of the Milky Way (4.54B -> Present)
+        if (y <= 4_540_000_000 && mwWeight > 0.28) {
           const dotX = cx + w * 0.145 + pxOff * 0.85;
           const dotY = cy - h * 0.035 + pyOff * 0.85;
           const pulse = reducedMotion ? 1 : 0.85 + 0.15 * Math.sin(animTime * 2.4);
@@ -680,40 +719,52 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
       }
 
       // =====================================================================
-      // LAYER B: INTERACTIVE 3D NATURAL EARTH GLOBE (Life on Earth & Humanity)
+      // CONTINUOUS 3D FORWARD-FLYING STARFIELD (Unifies Universe -> Earth!)
       // =====================================================================
-      const earthOpacity = clamp((currentZoom - 0.12) / 0.72, 0, 1);
-      if (earthOpacity > 0.01) {
-        // Deep starry orbital backdrop behind Earth
+      const starFieldVisibility =
+        currentZoom > 0.35 ? 0.92 : clamp((13_720_000_000 - currentYearsAgo) / 350_000_000, 0, 1) * 0.72;
+      if (starFieldVisibility > 0.01) {
         ctx.save();
-        ctx.globalAlpha = earthOpacity;
-        const bgGrad = ctx.createRadialGradient(cx, cy, minDim * 0.04, cx, cy, Math.max(w, h) * 0.82);
-        bgGrad.addColorStop(0, '#0b1420');
-        bgGrad.addColorStop(0.6, '#06090f');
-        bgGrad.addColorStop(1, '#030508');
-        ctx.fillStyle = bgGrad;
-        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < flyStars.length; i++) {
+          const st = flyStars[i];
+          const invZ = 1 / (0.35 + st.z * 1.45);
+          const sx = cx + st.x * w * 0.44 * invZ + pRef.curX * 10 * (1 - st.z);
+          const sy = cy + st.y * h * 0.44 * invZ + pRef.curY * 8 * (1 - st.z);
+          if (sx < -6 || sx > w + 6 || sy < -6 || sy > h + 6) continue;
 
-        for (let i = 0; i < stars.length; i++) {
-          const s = stars[i];
-          const sx = cx + s.x * w * 0.56;
-          const sy = cy + s.y * h * 0.56;
-          const twinkle = reducedMotion ? 0.85 : 0.65 + 0.35 * Math.sin(animTime * 1.4 + s.twinkleOffset);
-          ctx.globalAlpha = earthOpacity * twinkle * (0.28 + s.depth * 0.58);
-          ctx.fillStyle = s.hue;
+          const depthFade = clamp((1 - st.z) * 1.4, 0, 1) * clamp((st.z - 0.05) * 6, 0, 1);
+          const twinkle = reducedMotion ? 0.85 : 0.62 + 0.38 * Math.sin(animTime * 1.5 + st.twinkleOffset);
+          const radius = st.size * (0.55 + (1 - st.z) * 0.85);
+          ctx.globalAlpha = starFieldVisibility * depthFade * twinkle * 0.82;
+          ctx.fillStyle = st.hue;
           ctx.beginPath();
-          ctx.arc(sx, sy, s.size, 0, Math.PI * 2);
+          ctx.arc(sx, sy, radius, 0, Math.PI * 2);
           ctx.fill();
         }
+        ctx.restore();
+      }
+
+      // =====================================================================
+      // LAYER B: INTERACTIVE 3D PALEOGEOGRAPHIC EARTH GLOBE
+      // =====================================================================
+      const earthOpacity = clamp((currentZoom - 0.14) / 0.72, 0, 1);
+      if (earthOpacity > 0.008) {
+        // Subtle radial orbital vignette behind Earth (semi-transparent during zoom so deep space melts seamlessly!)
+        ctx.save();
+        ctx.globalAlpha = earthOpacity * 0.72;
+        const bgGrad = ctx.createRadialGradient(cx, cy, minDim * 0.04, cx, cy, Math.max(w, h) * 0.78);
+        bgGrad.addColorStop(0, '#0b1624');
+        bgGrad.addColorStop(0.55, 'rgba(6, 9, 15, 0.7)');
+        bgGrad.addColorStop(1, 'rgba(3, 5, 8, 0)');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, w, h);
         ctx.restore();
 
         const ctrl = globeCtrlRef.current;
 
-        // If the user switched tabs or moved time significantly, re-engage automatic landmass focus
         const tabChanged = activeTab !== ctrl.lastTrackedTab;
         const timeDelta = Math.abs(currentYearsAgo - ctrl.lastTrackedYearsAgo);
-        const significantTimeMove =
-          activeTab === 'humanity' ? timeDelta > 800 : timeDelta > 1_500_000;
+        const significantTimeMove = activeTab === 'humanity' ? timeDelta > 800 : timeDelta > 1_500_000;
         if (tabChanged || significantTimeMove) {
           ctrl.userControlled = false;
           ctrl.lastTrackedTab = activeTab;
@@ -724,9 +775,8 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
           const focus = !ctrl.userControlled ? getTargetGlobeFocus(activeTab, currentYearsAgo) : null;
 
           if (focus) {
-            // Smoothly rotate globe to face the relevant landmass (e.g. Africa, Fertile Crescent, Yucatan, Americas)
             const targetSpin = -(focus.lon * Math.PI) / 180;
-            const targetTilt = clamp(-(focus.lat * Math.PI) / 180 * 0.52, -0.45, 0.45);
+            const targetTilt = clamp((-(focus.lat * Math.PI) / 180) * 0.52, -0.45, 0.45);
             const easeRate = reducedMotion ? 1 : Math.min(1, dt * 3.8);
             ctrl.spinRad += wrapAngleDelta(targetSpin - ctrl.spinRad) * easeRate;
             ctrl.tiltRad += (targetTilt - ctrl.tiltRad) * easeRate;
@@ -754,7 +804,9 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
           cloudShift
         );
 
-        const globeRadius = minDim * lerp(0.24, lerp(0.36, 0.42, clamp(currentZoom - 1, 0, 1)), earthOpacity);
+        // Seamless camera swell: grows continuously from a glowing distant planet into full planetary frame!
+        const easedEarthScale = Math.pow(earthOpacity, 0.78);
+        const globeRadius = minDim * lerp(0.08, lerp(0.36, 0.42, clamp(currentZoom - 1, 0, 1)), easedEarthScale);
 
         ctx.save();
         ctx.globalAlpha = earthOpacity;
@@ -873,7 +925,6 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    // Subtle mouse parallax in Universe mode
     if (tab === 'universe') {
       const rect = e.currentTarget.getBoundingClientRect();
       parallaxRef.current.targetX = ((e.clientX - rect.left) / rect.width - 0.5) * -2;
@@ -919,9 +970,9 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
         }}
         aria-label={
           tab === 'universe'
-            ? 'Realistic cosmological visualization transitioning from the Big Bang and Cosmic Web through Cosmic Dawn, the James Webb Ultra Deep Field, the birth of our Solar System, and our Milky Way'
+            ? 'Continuous cinematic flight through the cosmos from the Big Bang and Cosmic Web through Cosmic Dawn, the Deep Field, our Solar System, and the Milky Way'
             : tab === 'life'
-            ? 'Interactive 3D rotating Earth with real continents showing oceans, ice ages, and atmosphere — drag to spin'
+            ? 'Interactive 3D rotating Earth showing shifting ancient supercontinents, oceans, ice ages, and atmosphere — drag to spin'
             : 'Interactive 3D Earth showing human population spreading across every continent — drag to spin the globe'
         }
       />
@@ -933,6 +984,31 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
         </div>
       )}
 
+      {/* Always-visible On-Stage Movie Player controls (accessible without scrolling on phone & desktop!) */}
+      <div className="stage-player-bar">
+        <button
+          type="button"
+          className={`stage-play-btn ${isPlaying ? 'is-playing' : ''}`}
+          onClick={onTogglePlay}
+          aria-label={isPlaying ? 'Pause movie' : 'Play movie'}
+        >
+          {isPlaying ? <Pause size={15} /> : <Play size={15} />}
+          <span>{isPlaying ? 'Pause' : 'Play'}</span>
+        </button>
+
+        {isPlaying && (
+          <button
+            type="button"
+            className="stage-speed-btn"
+            onClick={onCycleSpeed}
+            aria-label={`Playback speed ${speed}x`}
+            title="Change playback speed"
+          >
+            {speed}×
+          </button>
+        )}
+      </div>
+
       {showEarthZoomBtn && (
         <button type="button" className="stage-zoom-cta stage-zoom-cta--life" onClick={onZoomIntoEarth}>
           Zoom into Earth&rsquo;s story ↗
@@ -943,6 +1019,11 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
           Zoom into Humanity ↗
         </button>
       )}
+
+      {/* Whisper-thin cinema progress hairline along bottom edge of visual stage */}
+      <div className="stage-progress-track" aria-hidden="true">
+        <div className={`stage-progress-fill stage-progress-fill--${tab}`} style={{ width: `${clamp(progress, 0, 1) * 100}%` }} />
+      </div>
     </div>
   );
 };

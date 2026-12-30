@@ -274,6 +274,7 @@ export const App: React.FC = () => {
               speed={speed}
               onTogglePlay={handleTogglePlay}
               onCycleSpeed={() => setSpeedIdx((i) => (i + 1) % SPEEDS.length)}
+              onScrubProgress={(p) => handleScrub(progressToYearsAgo(tab, p, scaleMode))}
               onZoomIntoEarth={() => handleSelectTab('life')}
               onZoomIntoHumanity={() => handleSelectTab('humanity')}
             />

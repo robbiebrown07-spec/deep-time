@@ -4,7 +4,7 @@ import { Move, Pause, Play } from 'lucide-react';
 import { TabId } from '../types';
 import { getCosmos3DSim, renderCosmos3D } from '../lib/cosmos3D';
 import { getTectonicWorld, getTransformedPlateGeoJSON, PlateId } from '../lib/tectonicPlates';
-import { clamp, yearsAgoToProgress } from '../lib/timeScale';
+import { clamp, formatCompactTime, yearsAgoToProgress } from '../lib/timeScale';
 
 interface CosmicStageCanvasProps {
   tab: TabId;
@@ -14,6 +14,7 @@ interface CosmicStageCanvasProps {
   speed: number;
   onTogglePlay: () => void;
   onCycleSpeed: () => void;
+  onScrubProgress: (progress: number) => void;
   onZoomIntoEarth: () => void;
   onZoomIntoHumanity: () => void;
 }
@@ -164,15 +165,18 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
   speed,
   onTogglePlay,
   onCycleSpeed,
+  onScrubProgress,
   onZoomIntoEarth,
   onZoomIntoHumanity,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageScrubRef = useRef<HTMLDivElement | null>(null);
   const stateRef = useRef({ tab, yearsAgo, isPlaying, speed });
   stateRef.current = { tab, yearsAgo, isPlaying, speed };
 
   const [isDraggingGlobe, setIsDraggingGlobe] = useState(false);
   const [hasSpunGlobe, setHasSpunGlobe] = useState(false);
+  const [isDraggingScrub, setIsDraggingScrub] = useState(false);
 
   const parallaxRef = useRef({ targetX: 0, targetY: 0, curX: 0, curY: 0 });
 
@@ -714,6 +718,14 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
     setIsDraggingGlobe(false);
   };
 
+  const scrubStageFromClientX = (clientX: number) => {
+    const el = stageScrubRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const p = clamp((clientX - rect.left) / rect.width, 0, 1);
+    onScrubProgress(p);
+  };
+
   return (
     <div className="stage-canvas-wrap">
       <canvas
@@ -743,7 +755,18 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
         </div>
       )}
 
-      {/* Always-visible On-Stage Movie Player controls */}
+      {showEarthZoomBtn && (
+        <button type="button" className="stage-zoom-cta stage-zoom-cta--life" onClick={onZoomIntoEarth}>
+          Zoom into Earth&rsquo;s story ↗
+        </button>
+      )}
+      {showHumanityZoomBtn && (
+        <button type="button" className="stage-zoom-cta stage-zoom-cta--humanity" onClick={onZoomIntoHumanity}>
+          Zoom into Humanity ↗
+        </button>
+      )}
+
+      {/* Always-visible On-Stage Movie Player + Interactive Back-and-Forth Scrubber */}
       <div className="stage-player-bar">
         <button
           type="button"
@@ -751,7 +774,7 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
           onClick={onTogglePlay}
           aria-label={isPlaying ? 'Pause movie' : 'Play movie'}
         >
-          {isPlaying ? <Pause size={15} /> : <Play size={15} />}
+          {isPlaying ? <Pause size={14} /> : <Play size={14} />}
           <span>{isPlaying ? 'Pause' : 'Play'}</span>
         </button>
 
@@ -766,21 +789,47 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
             {speed}×
           </button>
         )}
-      </div>
 
-      {showEarthZoomBtn && (
-        <button type="button" className="stage-zoom-cta stage-zoom-cta--life" onClick={onZoomIntoEarth}>
-          Zoom into Earth&rsquo;s story ↗
-        </button>
-      )}
-      {showHumanityZoomBtn && (
-        <button type="button" className="stage-zoom-cta stage-zoom-cta--humanity" onClick={onZoomIntoHumanity}>
-          Zoom into Humanity ↗
-        </button>
-      )}
+        <div
+          ref={stageScrubRef}
+          className={`stage-scrubber ${isDraggingScrub ? 'is-dragging' : ''}`}
+          role="slider"
+          tabIndex={0}
+          aria-label="Scrub timeline forward or backward"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(clamp(progress, 0, 1) * 100)}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            setIsDraggingScrub(true);
+            scrubStageFromClientX(e.clientX);
+          }}
+          onPointerMove={(e) => {
+            if (isDraggingScrub) scrubStageFromClientX(e.clientX);
+          }}
+          onPointerUp={() => setIsDraggingScrub(false)}
+          onPointerCancel={() => setIsDraggingScrub(false)}
+          onKeyDown={(e) => {
+            const step = e.shiftKey ? 0.05 : 0.02;
+            if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              onScrubProgress(clamp(progress + step, 0, 1));
+            } else if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              onScrubProgress(clamp(progress - step, 0, 1));
+            }
+          }}
+        >
+          <div className="stage-scrubber-rail">
+            <div
+              className={`stage-scrubber-fill stage-scrubber-fill--${tab}`}
+              style={{ width: `${clamp(progress, 0, 1) * 100}%` }}
+            />
+          </div>
+          <div className="stage-scrubber-thumb" style={{ left: `${clamp(progress, 0, 1) * 100}%` }} />
+        </div>
 
-      <div className="stage-progress-track" aria-hidden="true">
-        <div className={`stage-progress-fill stage-progress-fill--${tab}`} style={{ width: `${clamp(progress, 0, 1) * 100}%` }} />
+        <span className="stage-scrubber-time">{formatCompactTime(yearsAgo)}</span>
       </div>
     </div>
   );

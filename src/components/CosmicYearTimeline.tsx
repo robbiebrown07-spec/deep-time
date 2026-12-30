@@ -51,9 +51,22 @@ const FINAL_MINUTE_CALLOUTS = [
 export const CosmicYearTimeline: React.FC<CosmicYearTimelineProps> = ({ yearsAgo, onJump }) => {
   const yearPct = clamp(1 - yearsAgo / 13_800_000_000, 0, 1) * 100;
   const calNow = getCosmicCalendar(yearsAgo);
+  const monthsRef = React.useRef<HTMLDivElement | null>(null);
+  const [draggingYear, setDraggingYear] = React.useState(false);
 
   const inFinalWindow = yearsAgo <= FINAL_WINDOW_YEARS;
   const finalPct = inFinalWindow ? clamp(1 - yearsAgo / FINAL_WINDOW_YEARS, 0, 1) * 100 : null;
+
+  const scrubYearFromClientX = (clientX: number) => {
+    const el = monthsRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const p = clamp((clientX - rect.left) / rect.width, 0, 1);
+    const targetYearsAgo = Math.round(13_800_000_000 * (1 - p));
+    const targetTab: TabId =
+      targetYearsAgo <= 300_000 ? 'humanity' : targetYearsAgo <= 4_540_000_000 ? 'life' : 'universe';
+    onJump(targetYearsAgo, targetTab);
+  };
 
   return (
     <section className="year-strip" aria-label="The Cosmic Year: all 13.8 billion years compressed into January through December">
@@ -61,7 +74,7 @@ export const CosmicYearTimeline: React.FC<CosmicYearTimelineProps> = ({ yearsAgo
       <div className="year-strip-head">
         <div className="year-strip-title-wrap">
           <span className="eyebrow">Cosmic Year</span>
-          <span className="year-strip-sub">13.8B years compressed into Jan 1 – Dec 31</span>
+          <span className="year-strip-sub">Drag across Jan 1 – Dec 31 to scrub 13.8B years</span>
         </div>
         <div className="year-strip-now">
           <span>Now at</span>
@@ -69,7 +82,7 @@ export const CosmicYearTimeline: React.FC<CosmicYearTimelineProps> = ({ yearsAgo
         </div>
       </div>
 
-      {/* Compact Jan–Dec Timeline Ruler */}
+      {/* Compact Jan–Dec Timeline Ruler (interactive drag-to-scrub!) */}
       <div className="year-strip-scroll">
         <div className="year-strip-inner">
           {/* Single Tight Callout Lane Above the 12 Months */}
@@ -91,23 +104,31 @@ export const CosmicYearTimeline: React.FC<CosmicYearTimelineProps> = ({ yearsAgo
             })}
           </div>
 
-          {/* 12 Broken-Up Month Blocks */}
-          <div className="year-mini-months">
+          {/* 12 Broken-Up Month Blocks — smoothly scrubbable left/right */}
+          <div
+            ref={monthsRef}
+            className={`year-mini-months ${draggingYear ? 'is-dragging' : ''}`}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setDraggingYear(true);
+              scrubYearFromClientX(e.clientX);
+            }}
+            onPointerMove={(e) => {
+              if (draggingYear) scrubYearFromClientX(e.clientX);
+            }}
+            onPointerUp={() => setDraggingYear(false)}
+            onPointerCancel={() => setDraggingYear(false)}
+          >
             {MONTHS.map((m) => {
               const widthPct = (m.days / 365) * 100;
-              const midFraction = (m.startDay + m.days * 0.5) / 365;
-              const targetYearsAgo = Math.round(13_800_000_000 * (1 - midFraction));
-              const targetTab: TabId = targetYearsAgo <= 4_540_000_000 ? 'life' : 'universe';
               const isDec = m.name === 'Dec';
 
               return (
-                <button
+                <div
                   key={m.name}
-                  type="button"
                   className={`year-mini-month year-mini-month--${m.section}`}
                   style={{ width: `${widthPct}%` }}
-                  onClick={() => onJump(targetYearsAgo, targetTab)}
-                  title={`Jump to ${m.name} in the Cosmic Year`}
+                  title={`Drag or tap ${m.name} in the Cosmic Year`}
                 >
                   <span>{m.name}</span>
                   {isDec && (
@@ -116,7 +137,7 @@ export const CosmicYearTimeline: React.FC<CosmicYearTimelineProps> = ({ yearsAgo
                       <i className="dec-human-spark" />
                     </>
                   )}
-                </button>
+                </div>
               );
             })}
 

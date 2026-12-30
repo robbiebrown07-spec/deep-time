@@ -154,22 +154,28 @@ function createCosmos3DSim(): Cosmos3DSim {
     };
     const bigBangSpeed = 0.25 + Math.pow(rand(), 0.55) * 1.35;
 
-    // Cosmic Web filament position (either tightly clustered around a node or strung along a filament bridge)
+    // Cosmic Web organic curved filament position (curved gas tendrils, zero straight geometric lines!)
     const nodeIdx = i % webNodes.length;
     const nodeA = webNodes[nodeIdx];
-    const onBridge = rand() < 0.68 && nodeA.neighbors.length > 0;
+    const onBridge = rand() < 0.7 && nodeA.neighbors.length > 0;
     let webPos: Vec3;
     if (onBridge) {
       const nodeB = webNodes[nodeA.neighbors[i % nodeA.neighbors.length]];
       const t = rand();
-      const spread = 0.045 + Math.sin(t * Math.PI) * 0.065;
+      const arch = Math.sin(t * Math.PI);
+      // Deterministic gentle curve per filament pair so strands bow organically like fluid gas
+      const pairSeed = (nodeIdx * 31 + (i % nodeA.neighbors.length) * 17) % 13;
+      const bowX = Math.sin(pairSeed * 1.7) * 0.16 * arch;
+      const bowY = Math.cos(pairSeed * 2.3) * 0.14 * arch;
+      const bowZ = Math.sin(pairSeed * 0.9) * 0.16 * arch;
+      const spread = 0.055 + arch * 0.075;
       webPos = {
-        x: lerp(nodeA.pos.x, nodeB.pos.x, t) + gaussian(rand) * spread,
-        y: lerp(nodeA.pos.y, nodeB.pos.y, t) + gaussian(rand) * spread,
-        z: lerp(nodeA.pos.z, nodeB.pos.z, t) + gaussian(rand) * spread,
+        x: lerp(nodeA.pos.x, nodeB.pos.x, t) + bowX + gaussian(rand) * spread,
+        y: lerp(nodeA.pos.y, nodeB.pos.y, t) + bowY + gaussian(rand) * spread,
+        z: lerp(nodeA.pos.z, nodeB.pos.z, t) + bowZ + gaussian(rand) * spread,
       };
     } else {
-      const spread = 0.075;
+      const spread = 0.095;
       webPos = {
         x: nodeA.pos.x + gaussian(rand) * spread,
         y: nodeA.pos.y + gaussian(rand) * spread,
@@ -372,31 +378,26 @@ export function renderCosmos3D(
     ctx.restore();
   }
 
-  // 3. Delicate 3D Cosmic Web Filament Bridges (visible during Dark Ages & Cosmic Dawn: 0.10 -> 0.42)
-  const webLinesAlpha = smoothstep(0.09, 0.2, uProgress) * (1 - smoothstep(0.32, 0.46, uProgress));
-  if (webLinesAlpha > 0.01) {
+  // 3. Soft Glowing Nebular Gas Clouds at Cosmic Web Knots (zero straight geometric wireframe lines!)
+  const webGasAlpha = smoothstep(0.08, 0.2, uProgress) * (1 - smoothstep(0.34, 0.48, uProgress));
+  if (webGasAlpha > 0.01) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const projNodes = sim.webNodes.map((n) => project3D(n.pos, baseYaw, basePitch, camDist, cx, cy, focal));
 
     for (let i = 0; i < sim.webNodes.length; i++) {
-      const a = projNodes[i];
-      if (!a.visible) continue;
-      for (const j of sim.webNodes[i].neighbors) {
-        if (j <= i) continue;
-        const b = projNodes[j];
-        if (!b.visible) continue;
-        const lineGrad = ctx.createLinearGradient(a.sx, a.sy, b.sx, b.sy);
-        lineGrad.addColorStop(0, `rgba(232, 186, 118, ${webLinesAlpha * 0.22})`);
-        lineGrad.addColorStop(0.5, `rgba(148, 186, 232, ${webLinesAlpha * 0.12})`);
-        lineGrad.addColorStop(1, `rgba(232, 186, 118, ${webLinesAlpha * 0.22})`);
-        ctx.strokeStyle = lineGrad;
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.moveTo(a.sx, a.sy);
-        ctx.lineTo(b.sx, b.sy);
-        ctx.stroke();
-      }
+      const pn = projNodes[i];
+      if (!pn.visible) continue;
+      const node = sim.webNodes[i];
+      const cloudR = (26 + node.sparkScale * 22) * (pn.scale / (minDim * 0.42));
+      const ng = ctx.createRadialGradient(pn.sx, pn.sy, 0, pn.sx, pn.sy, cloudR);
+      ng.addColorStop(0, `rgba(228, 178, 114, ${webGasAlpha * 0.22})`);
+      ng.addColorStop(0.45, `rgba(138, 174, 218, ${webGasAlpha * 0.1})`);
+      ng.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = ng;
+      ctx.beginPath();
+      ctx.arc(pn.sx, pn.sy, cloudR, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // Cosmic Dawn: First Blue Supergiant Stars igniting right inside the Cosmic Web knots!

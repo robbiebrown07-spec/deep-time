@@ -105,6 +105,22 @@ function getTargetGlobeFocus(tab: TabId, yearsAgo: number): { lat: number; lon: 
     if (yearsAgo <= 67_500_000 && yearsAgo >= 63_500_000) {
       return { lat: 21, lon: -89.5 };
     }
+    // Cretaceous Earth (150M - 68M) -> showcase narrow Atlantic, Western Interior Seaway & island India
+    if (yearsAgo <= 160_000_000 && yearsAgo > 67_500_000) {
+      return { lat: 14, lon: -28 };
+    }
+    // Pangaea Supercontinent (300M - 180M) -> frame C-shaped Pangaea & Tethys Ocean
+    if (yearsAgo <= 310_000_000 && yearsAgo > 180_000_000) {
+      return { lat: 4, lon: 18 };
+    }
+    // Gondwana & Equatorial Seas (550M - 340M) -> tilt south to reveal giant southern Gondwana + equatorial Laurentia
+    if (yearsAgo <= 560_000_000 && yearsAgo > 330_000_000) {
+      return { lat: -22, lon: 16 };
+    }
+    // Rodinia Supercontinent (1.1B - 740M) -> frame equatorial Rodinia assembly
+    if (yearsAgo <= 1_150_000_000 && yearsAgo > 730_000_000) {
+      return { lat: 6, lon: -8 };
+    }
     // Early hominins emerging in Africa (< 4M ya on Life tab)
     if (yearsAgo <= 4_000_000 && yearsAgo > 300_000) {
       return { lat: 4, lon: 28 };
@@ -208,18 +224,48 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
           ? Math.sin(clamp((730_000_000 - yearsAgoNow) / 110_000_000, 0, 1) * Math.PI)
           : 0;
       const greenLandFactor = clamp((460_000_000 - yearsAgoNow) / 150_000_000, 0, 1);
-      const modernContinentBlend = clamp((210_000_000 - yearsAgoNow) / 170_000_000, 0, 1);
+      const modernBiomeBlend = clamp((70_000_000 - yearsAgoNow) / 50_000_000, 0, 1);
+      const exactModernBlend = clamp((38_000_000 - yearsAgoNow) / 28_000_000, 0, 1);
       const asteroidDust =
         yearsAgoNow <= 67_500_000 && yearsAgoNow >= 63_500_000
           ? Math.sin(clamp((67_500_000 - yearsAgoNow) / 4_000_000, 0, 1) * Math.PI)
           : 0;
+
+      // Select the two surrounding paleogeographic tectonic fields once per frame (zero per-pixel branching!)
+      let fieldA = maps.modernField;
+      let fieldB = maps.modernField;
+      let fieldBlend = 0;
+
+      if (yearsAgoNow >= 900_000_000) {
+        fieldA = maps.archeanField;
+        fieldB = maps.rodiniaField;
+        fieldBlend = clamp((3_200_000_000 - yearsAgoNow) / (3_200_000_000 - 900_000_000), 0, 1);
+      } else if (yearsAgoNow >= 450_000_000) {
+        fieldA = maps.rodiniaField;
+        fieldB = maps.gondwanaField;
+        fieldBlend = clamp((900_000_000 - yearsAgoNow) / (900_000_000 - 450_000_000), 0, 1);
+      } else if (yearsAgoNow >= 250_000_000) {
+        fieldA = maps.gondwanaField;
+        fieldB = maps.pangaeaField;
+        fieldBlend = clamp((450_000_000 - yearsAgoNow) / (450_000_000 - 250_000_000), 0, 1);
+      } else if (yearsAgoNow >= 90_000_000) {
+        fieldA = maps.pangaeaField;
+        fieldB = maps.cretaceousField;
+        fieldBlend = clamp((250_000_000 - yearsAgoNow) / (250_000_000 - 90_000_000), 0, 1);
+      } else {
+        fieldA = maps.cretaceousField;
+        fieldB = maps.modernField;
+        fieldBlend = clamp((90_000_000 - yearsAgoNow) / (90_000_000 - 25_000_000), 0, 1);
+      }
 
       const iceAgeFactor =
         yearsAgoNow <= 120_000 && yearsAgoNow >= 10_000
           ? clamp(1 - Math.abs(yearsAgoNow - 22_000) / 55_000, 0.25, 1)
           : yearsAgoNow < 2_600_000
           ? 0.2
-          : 0.06;
+          : yearsAgoNow < 34_000_000
+          ? 0.14
+          : 0.02; // Warm ice-free Cretaceous/Mesozoic poles!
 
       const cityLightFactor = isHumanity ? clamp((350 - yearsAgoNow) / 350, 0, 1) : 0;
 
@@ -263,12 +309,35 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
           const uFloat = ((lon + Math.PI) / (Math.PI * 2)) * MAP_W;
           const vFloat = ((Math.PI / 2 - lat) / Math.PI) * (MAP_H - 1);
 
-          const ancientM = sampleMapBilinear(maps.ancientLand, uFloat, vFloat);
-          const modernM = sampleMapBilinear(maps.modernLand, uFloat, vFloat);
-          const landMask = lerp(ancientM, modernM, modernContinentBlend);
-          const shelfVal = sampleMapBilinear(maps.coastalShelf, uFloat, vFloat) * modernContinentBlend;
+          let landMask: number;
+          let shelfVal: number;
+
+          if (exactModernBlend >= 0.99) {
+            landMask = sampleMapBilinear(maps.modernLand, uFloat, vFloat);
+            shelfVal = sampleMapBilinear(maps.coastalShelf, uFloat, vFloat);
+          } else {
+            const fA = sampleMapBilinear(fieldA, uFloat, vFloat);
+            const fB = fieldBlend > 0.001 ? sampleMapBilinear(fieldB, uFloat, vFloat) : fA;
+            const rawField = lerp(fA, fB, fieldBlend);
+            const cNoise = sampleMapBilinear(maps.coastNoise, uFloat, vFloat);
+            // Add realistic organic fractal peninsulas & bays to ancient supercontinents
+            const organicField = rawField + (cNoise - 0.5) * 0.22 * (1 - exactModernBlend);
+            const paleoMask = clamp((organicField - 0.45) * 14, 0, 1);
+            const paleoShelf = clamp((organicField - 0.24) * 3.1, 0, 1);
+
+            if (exactModernBlend > 0.01) {
+              const modMask = sampleMapBilinear(maps.modernLand, uFloat, vFloat);
+              const modShelf = sampleMapBilinear(maps.coastalShelf, uFloat, vFloat);
+              landMask = lerp(paleoMask, modMask, exactModernBlend);
+              shelfVal = lerp(paleoShelf, modShelf, exactModernBlend);
+            } else {
+              landMask = paleoMask;
+              shelfVal = paleoShelf;
+            }
+          }
+
           const reliefVal = sampleMapBilinear(maps.relief, uFloat, vFloat);
-          const aridVal = sampleMapBilinear(maps.aridity, uFloat, vFloat) * modernContinentBlend;
+          const aridVal = sampleMapBilinear(maps.aridity, uFloat, vFloat) * modernBiomeBlend;
           const cloudVal = sampleMapBilinear(maps.clouds, uFloat + cloudShift, vFloat);
 
           const absLat = Math.abs(gy);
@@ -300,13 +369,13 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
             const deepG = lerp(82, 42, oxygenFactor) + archeanFactor * 22;
             const deepB = lerp(74, 108, oxygenFactor) - archeanFactor * 14;
 
-            const shallow = clamp(shelfVal * 1.35 * (1 - landMask), 0, 1);
-            const oceanR = lerp(deepR, 26, shallow * 0.72);
-            const oceanG = lerp(deepG, 118, shallow * 0.72);
-            const oceanB = lerp(deepB, 152, shallow * 0.72);
+            const shallow = clamp(shelfVal * 1.25 * (1 - landMask), 0, 1);
+            const oceanR = lerp(deepR, 28, shallow * 0.72);
+            const oceanG = lerp(deepG, 124, shallow * 0.72);
+            const oceanB = lerp(deepB, 154, shallow * 0.72);
 
-            const barrenR = 128 + reliefVal * 26;
-            const barrenG = 92 + reliefVal * 20;
+            const barrenR = 132 + reliefVal * 26;
+            const barrenG = 94 + reliefVal * 20;
             const barrenB = 66 + reliefVal * 14;
 
             const boreal = clamp((absLat - 0.58) * 3.5, 0, 1);
@@ -314,22 +383,29 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
             const forestG = lerp(98, 86, boreal);
             const forestB = lerp(52, 62, boreal);
 
+            // Warm interior desert band on Pangaea & modern subtropical deserts
+            const pangaeaInteriorArid =
+              yearsAgoNow > 160_000_000 && yearsAgoNow < 300_000_000
+                ? clamp(1 - Math.abs(absLat - 0.28) * 3.8, 0, 1) * 0.55
+                : 0;
+            const effectiveArid = Math.max(aridVal * 0.85, pangaeaInteriorArid);
+
             const desertR = 176;
             const desertG = 148;
             const desertB = 104;
 
-            let modernLandR = lerp(forestR, desertR, aridVal * 0.85);
-            let modernLandG = lerp(forestG, desertG, aridVal * 0.85);
-            let modernLandB = lerp(forestB, desertB, aridVal * 0.85);
+            let livingLandR = lerp(forestR, desertR, effectiveArid);
+            let livingLandG = lerp(forestG, desertG, effectiveArid);
+            let livingLandB = lerp(forestB, desertB, effectiveArid);
 
-            const highSnow = clamp((reliefVal - 0.72) * 3.4, 0, 1) * modernContinentBlend;
-            modernLandR = lerp(modernLandR + reliefVal * 24, 218, highSnow * 0.7);
-            modernLandG = lerp(modernLandG + reliefVal * 22, 224, highSnow * 0.7);
-            modernLandB = lerp(modernLandB + reliefVal * 18, 232, highSnow * 0.7);
+            const highSnow = clamp((reliefVal - 0.72) * 3.4, 0, 1) * modernBiomeBlend;
+            livingLandR = lerp(livingLandR + reliefVal * 24, 218, highSnow * 0.7);
+            livingLandG = lerp(livingLandG + reliefVal * 22, 224, highSnow * 0.7);
+            livingLandB = lerp(livingLandB + reliefVal * 18, 232, highSnow * 0.7);
 
-            const landR = lerp(barrenR, modernLandR, greenLandFactor);
-            const landG = lerp(barrenG, modernLandG, greenLandFactor);
-            const landB = lerp(barrenB, modernLandB, greenLandFactor);
+            const landR = lerp(barrenR, livingLandR, greenLandFactor);
+            const landG = lerp(barrenG, livingLandG, greenLandFactor);
+            const landB = lerp(barrenB, livingLandB, greenLandFactor);
 
             r = lerp(oceanR, landR, landMask);
             g = lerp(oceanG, landG, landMask);

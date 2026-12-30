@@ -11,6 +11,7 @@ import {
   yearsAgoToProgress,
 } from './lib/timeScale';
 import { getMetricsAt, getStoryPhase, STORY_PHASES } from './data/timelineData';
+import { getPaleoContinentLabel } from './lib/planetTextures';
 import { AppMark, DominantIcon } from './components/AppMark';
 import { CosmicStageCanvas } from './components/CosmicStageCanvas';
 import { DominantLifeInset } from './components/DominantLifeInset';
@@ -281,7 +282,7 @@ export const App: React.FC = () => {
                 {tab === 'universe'
                   ? `Observable Universe · ${metrics.diameterBillionLy < 1 ? `${Math.round(metrics.diameterBillionLy * 1000)}M` : Math.round(metrics.diameterBillionLy) + 'B'} light-years`
                   : tab === 'life'
-                  ? `Planet Earth · Avg Temp ${Math.round(metrics.earthTempC)}°C`
+                  ? `${getPaleoContinentLabel(yearsAgo)} · ${Math.round(metrics.earthTempC)}°C`
                   : `Planet Earth · ${metrics.continentsSettled} of 6 Continents Settled`}
               </span>
             </div>

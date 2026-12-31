@@ -297,7 +297,9 @@ function project3D(
 
 /**
  * Render the entire unbroken 3D particle cosmology frame driven smoothly by `uProgress` [0..1].
- * Zero photo switches, zero modulo jumps — pure continuous physics & lighting!
+ * Supports true Powers-of-Ten spatial camera zooming:
+ *  - Inside Universe: flies past surrounding galaxies into the Solar System, then pulls back onto the Milky Way's Orion Arm
+ *  - Between Universe <-> Earth: pans onto Earth's actual 3D location and dives exponentially into it
  */
 export function renderCosmos3D(
   ctx: CanvasRenderingContext2D,
@@ -309,13 +311,15 @@ export function renderCosmos3D(
     yearsAgo: number;
     animTime: number;
     opacity: number;
-    diveZoom: number; // 0..1 when diving into Earth
+    diveZoom: number; // 0..1 when diving into Earth (or pulling out from Earth)
+    diveSpeed?: number; // signed speed for subtle radial warp streaks
     parallaxX: number;
     parallaxY: number;
     reducedMotion: boolean;
   }
 ) {
-  const { w, h, uProgress, yearsAgo, animTime, opacity, diveZoom, parallaxX, parallaxY, reducedMotion } = opts;
+  const { w, h, uProgress, yearsAgo, animTime, opacity, diveZoom, diveSpeed = 0, parallaxX, parallaxY, reducedMotion } =
+    opts;
   if (opacity <= 0.005) return;
 
   const cx = w * 0.5;
@@ -323,28 +327,83 @@ export function renderCosmos3D(
   const minDim = Math.min(w, h);
 
   // Smooth continuous phase morph weights (driven strictly by continuous uProgress 0..1!)
-  // Phase 0 -> 1: Big Bang expansion -> Cosmic Web (0.00 -> 0.22)
   const wWeb = smoothstep(0.05, 0.22, uProgress);
-  // Phase 1 -> 2: Cosmic Dawn First Stars igniting inside web knots (0.18 -> 0.36)
   const wDawn = smoothstep(0.17, 0.28, uProgress) * (1 - smoothstep(0.36, 0.52, uProgress));
-  // Phase 2 -> 3: 3D Galaxies coalescing from the web (0.28 -> 0.50)
   const wGalaxies = smoothstep(0.28, 0.46, uProgress);
-  // Phase 3 -> 4: Solar System Protoplanetary Disk (peaking cleanly at 0.65..0.78 around 4.6B ya!)
   const wSolar = smoothstep(0.56, 0.68, uProgress) * (1 - smoothstep(0.76, 0.86, uProgress));
-  // Phase 4 -> 5: Grand 3D Barred-Spiral Milky Way & Expanding Cosmos (0.76 -> 1.00)
   const wMilkyWay = smoothstep(0.74, 0.86, uProgress);
 
+  // Clear spatial zoom cues INSIDE the Universe tab:
+  // 1) Galaxies -> Solar System: push neighboring galaxies outward past camera edges as we dive into home galaxy
+  const galIntoSolarZoom = smoothstep(0.53, 0.68, uProgress) * (1 - smoothstep(0.76, 0.86, uProgress));
+  // 2) Solar System -> Milky Way: shrink Solar System smoothly onto Earth's Orion Arm coordinate!
+  const solarToMwPullback = smoothstep(0.75, 0.86, uProgress);
+
+  const spinT = reducedMotion ? 0 : animTime;
+
+  // Compute exact 3D Earth/Home target coordinate in the active cosmic frame so diving IN locks onto Earth!
+  const mwTilt = 0.56;
+  const earthArmAngle = 0.32 + spinT * 0.14;
+  const mwEarth3D: Vec3 = {
+    x: Math.cos(earthArmAngle) * 0.62,
+    y: Math.sin(earthArmAngle) * 0.62 * Math.sin(mwTilt),
+    z: Math.sin(earthArmAngle) * 0.62 * Math.cos(mwTilt),
+  };
+
+  const solarTilt = 0.42;
+  const protoEarthAng = 2.3 + spinT * 0.9 * 0.35;
+  const solarEarth3D: Vec3 = {
+    x: Math.cos(protoEarthAng) * 0.56,
+    y: Math.sin(protoEarthAng) * 0.56 * Math.sin(solarTilt),
+    z: Math.sin(protoEarthAng) * 0.56 * Math.cos(solarTilt),
+  };
+
+  const galExpansion = 0.92 + smoothstep(0.34, 0.7, uProgress) * 0.35;
+  const homeGal3D: Vec3 = {
+    x: sim.galaxies[0].center.x * galExpansion,
+    y: sim.galaxies[0].center.y * galExpansion,
+    z: sim.galaxies[0].center.z * galExpansion,
+  };
+
+  // Blend smoothly to whichever 3D point represents Earth/Home at the current Universe timestamp
+  let lockTarget: Vec3 = { x: 0, y: 0, z: 0 };
+  if (wMilkyWay >= 0.45) {
+    lockTarget = mwEarth3D;
+  } else if (wSolar >= 0.35) {
+    lockTarget = solarEarth3D;
+  } else if (wGalaxies >= 0.25) {
+    lockTarget = homeGal3D;
+  }
+
+  // Pan camera smoothly to center Earth's exact 3D location first, then exponentially dive forward!
+  const panWeight = smoothstep(0.0, 0.34, diveZoom);
+  const diveAccel = Math.pow(smoothstep(0.12, 0.95, diveZoom), 2.1);
+
+  const camOffset: Vec3 = {
+    x: lockTarget.x * panWeight,
+    y: lockTarget.y * panWeight,
+    z: lockTarget.z * panWeight,
+  };
+
+  const shift = (p: Vec3): Vec3 => ({
+    x: p.x - camOffset.x,
+    y: p.y - camOffset.y,
+    z: p.z - camOffset.z,
+  });
+
   // Continuous smooth 3D camera orbit (ZERO modulo wraparound!)
-  const baseYaw = uProgress * 1.65 + (reducedMotion ? 0 : animTime * 0.055) + parallaxX * 0.22;
-  const basePitch = 0.22 + Math.sin(uProgress * Math.PI * 1.5) * 0.16 + parallaxY * 0.16;
-  const camDist = lerp(2.55, 2.15, wSolar) - diveZoom * 1.45;
-  const focal = minDim * (0.86 + diveZoom * 2.1);
+  const baseYaw = uProgress * 1.65 + (reducedMotion ? 0 : animTime * 0.055) + parallaxX * 0.22 * (1 - diveZoom);
+  const basePitch = 0.22 + Math.sin(uProgress * Math.PI * 1.5) * 0.16 + parallaxY * 0.16 * (1 - diveZoom);
+  const camDist = lerp(2.55, 2.08, wSolar) - diveAccel * 1.32;
+  // Exponential Powers-of-Ten optical focal zoom during Universe <-> Earth transition!
+  const focal = minDim * 0.86 * (1 + diveAccel * 17.5);
+  const streakAmt = reducedMotion ? 0 : clamp(Math.abs(diveSpeed) * 0.14 + diveAccel * 0.22, 0, 0.32);
 
   ctx.save();
   ctx.globalAlpha = opacity;
 
-  // 1. Subtle deep cosmic ambient nebula backdrop (shifts naturally from hot gold -> velvet dark -> galactic sapphire)
-  const bgGlowR = minDim * 0.72;
+  // 1. Subtle deep cosmic ambient nebula backdrop
+  const bgGlowR = minDim * (0.72 + diveAccel * 0.85);
   const bgGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, bgGlowR);
   const cmbWarmth = (1 - smoothstep(0.06, 0.24, uProgress)) * 0.42;
   const mwWarmth = wMilkyWay * 0.18 + wSolar * 0.28;
@@ -363,7 +422,7 @@ export function renderCosmos3D(
   const bbFade = 1 - smoothstep(0.02, 0.18, uProgress);
   if (bbFade > 0.005) {
     const expandT = smoothstep(0.0, 0.14, uProgress);
-    const rCore = minDim * (0.14 + expandT * 0.52);
+    const rCore = minDim * (0.14 + expandT * 0.52) * (1 + diveAccel * 3.5);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rCore);
@@ -383,7 +442,7 @@ export function renderCosmos3D(
   if (webGasAlpha > 0.01) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const projNodes = sim.webNodes.map((n) => project3D(n.pos, baseYaw, basePitch, camDist, cx, cy, focal));
+    const projNodes = sim.webNodes.map((n) => project3D(shift(n.pos), baseYaw, basePitch, camDist, cx, cy, focal));
 
     for (let i = 0; i < sim.webNodes.length; i++) {
       const pn = projNodes[i];
@@ -444,11 +503,16 @@ export function renderCosmos3D(
   if (galGlowAlpha > 0.01) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const expansion = 0.92 + smoothstep(0.34, 0.7, uProgress) * 0.35;
     for (let i = 0; i < sim.galaxies.length; i++) {
       const g = sim.galaxies[i];
+      // As we zoom into our Solar System, neighboring galaxies fly outward past the frame edges!
+      const pushOut = i === 0 ? 1 - galIntoSolarZoom * 0.85 : 1 + galIntoSolarZoom * 2.6;
       const p = project3D(
-        { x: g.center.x * expansion, y: g.center.y * expansion, z: g.center.z * expansion },
+        shift({
+          x: g.center.x * galExpansion * pushOut,
+          y: g.center.y * galExpansion * pushOut,
+          z: g.center.z * galExpansion * pushOut,
+        }),
         baseYaw,
         basePitch,
         camDist,
@@ -457,7 +521,7 @@ export function renderCosmos3D(
         focal
       );
       if (!p.visible) continue;
-      const r = g.radius * p.scale * 0.58;
+      const r = g.radius * p.scale * (i === 0 ? 0.58 * (1 + galIntoSolarZoom * 0.9) : 0.58);
       const coreGrad = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, r);
       coreGrad.addColorStop(0, `rgba(255, 246, 224, ${galGlowAlpha * 0.65})`);
       coreGrad.addColorStop(
@@ -477,11 +541,18 @@ export function renderCosmos3D(
 
   // 5. Newborn Sun Ignition & Protoplanets inside the 3D Solar Accretion Disk (uProgress 0.58 -> 0.84)
   if (wSolar > 0.01) {
-    const sunProj = project3D({ x: 0, y: 0, z: 0 }, baseYaw, basePitch, camDist, cx, cy, focal);
+    // When pulling back into the Milky Way, the Sun & protoplanets shrink directly onto Earth's Orion Arm!
+    const solarScale = lerp(1, 0.07, solarToMwPullback);
+    const solarOrigin: Vec3 = {
+      x: lerp(0, mwEarth3D.x, solarToMwPullback),
+      y: lerp(0, mwEarth3D.y, solarToMwPullback),
+      z: lerp(0, mwEarth3D.z, solarToMwPullback),
+    };
+    const sunProj = project3D(shift(solarOrigin), baseYaw * 0.28, 0.28, camDist, cx, cy, focal);
     if (sunProj.visible) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      const sunR = minDim * (0.14 + wSolar * 0.08);
+      const sunR = minDim * (0.14 + wSolar * 0.08) * solarScale * (1 + diveAccel * 2.4);
       const sg = ctx.createRadialGradient(sunProj.sx, sunProj.sy, 0, sunProj.sx, sunProj.sy, sunR);
       sg.addColorStop(0, `rgba(255, 253, 242, ${wSolar})`);
       sg.addColorStop(0.26, `rgba(255, 214, 132, ${wSolar * 0.88})`);
@@ -494,19 +565,22 @@ export function renderCosmos3D(
 
       // Glowing rocky protoplanets orbiting inside the carved dust rings!
       const protoPlanets = [
-        { r: 0.34, speed: 1.5, phase: 0.6, color: '#ff965a', size: 3.4 },
-        { r: 0.56, speed: 0.9, phase: 2.3, color: '#7de0ca', size: 4.2 }, // Newborn Proto-Earth!
-        { r: 0.78, speed: 0.55, phase: 4.4, color: '#e6b96a', size: 4.8 },
+        { r: 0.34, speed: 1.5, phase: 0.6, color: '#ff965a', size: 3.4, isEarth: false },
+        { r: 0.56, speed: 0.9, phase: 2.3, color: '#7de0ca', size: 4.5, isEarth: true }, // Newborn Proto-Earth!
+        { r: 0.78, speed: 0.55, phase: 4.4, color: '#e6b96a', size: 4.8, isEarth: false },
       ];
       for (const pl of protoPlanets) {
-        const ang = pl.phase + (reducedMotion ? 0 : animTime * pl.speed * 0.35);
-        const px = Math.cos(ang) * pl.r;
-        const pz = Math.sin(ang) * pl.r;
-        const tilt = 0.42;
+        const ang = pl.phase + spinT * pl.speed * 0.35;
+        const px = solarOrigin.x + Math.cos(ang) * pl.r * solarScale;
+        const pz0 = Math.sin(ang) * pl.r * solarScale;
         const pp = project3D(
-          { x: px, y: pz * Math.sin(tilt), z: pz * Math.cos(tilt) },
-          baseYaw * 0.35,
-          0.35,
+          shift({
+            x: px,
+            y: solarOrigin.y + pz0 * Math.sin(solarTilt),
+            z: solarOrigin.z + pz0 * Math.cos(solarTilt),
+          }),
+          baseYaw * 0.28,
+          0.28,
           camDist,
           cx,
           cy,
@@ -516,8 +590,16 @@ export function renderCosmos3D(
           ctx.fillStyle = pl.color;
           ctx.globalAlpha = opacity * wSolar;
           ctx.beginPath();
-          ctx.arc(pp.sx, pp.sy, pl.size, 0, Math.PI * 2);
+          ctx.arc(pp.sx, pp.sy, pl.size * Math.max(0.45, solarScale), 0, Math.PI * 2);
           ctx.fill();
+          // Subtle halo ring around Proto-Earth so the user can spot Earth forming in the disk!
+          if (pl.isEarth && solarToMwPullback < 0.4) {
+            ctx.strokeStyle = `rgba(125, 224, 202, ${0.7 * (1 - solarToMwPullback * 2)})`;
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.arc(pp.sx, pp.sy, (9 + diveZoom * 12) * Math.max(0.5, solarScale), 0, Math.PI * 2);
+            ctx.stroke();
+          }
         }
       }
       ctx.restore();
@@ -526,13 +608,13 @@ export function renderCosmos3D(
 
   // 6. Grand Milky Way Core Glow (uProgress 0.74 -> 1.00)
   if (wMilkyWay > 0.01) {
-    const mwCenter = project3D({ x: 0, y: 0, z: 0 }, baseYaw * 0.25, 0.56, camDist, cx, cy, focal);
+    const mwCenter = project3D(shift({ x: 0, y: 0, z: 0 }), baseYaw * 0.28, 0.28, camDist, cx, cy, focal);
     if (mwCenter.visible) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.translate(mwCenter.sx, mwCenter.sy);
       ctx.scale(1.45, 0.62);
-      const rCore = minDim * 0.26;
+      const rCore = minDim * 0.26 * (1 + diveAccel * 5);
       const mg = ctx.createRadialGradient(0, 0, 0, 0, 0, rCore);
       mg.addColorStop(0, `rgba(255, 250, 236, ${wMilkyWay * 0.85})`);
       mg.addColorStop(0.32, `rgba(236, 194, 130, ${wMilkyWay * 0.42})`);
@@ -552,15 +634,15 @@ export function renderCosmos3D(
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
 
-  const galExpansion = 0.92 + smoothstep(0.34, 0.7, uProgress) * 0.35;
   const bbExpandRadius = smoothstep(0.0, 0.16, uProgress) * 1.15 + 0.02;
-  const spinT = reducedMotion ? 0 : animTime;
 
-  // Precompute galaxy trig once per frame
   const galCosX = sim.galaxies.map((g) => Math.cos(g.tiltX));
   const galSinX = sim.galaxies.map((g) => Math.sin(g.tiltX));
   const galCosZ = sim.galaxies.map((g) => Math.cos(g.tiltZ));
   const galSinZ = sim.galaxies.map((g) => Math.sin(g.tiltZ));
+
+  const yawNow = lerp(baseYaw, baseYaw * 0.28, Math.max(wSolar, wMilkyWay));
+  const pitchNow = lerp(basePitch, 0.28, Math.max(wSolar, wMilkyWay));
 
   for (let i = 0; i < sim.particles.length; i++) {
     const pt = sim.particles[i];
@@ -586,15 +668,16 @@ export function renderCosmos3D(
       const lz = Math.sin(theta) * pt.galaxyLocalR;
       const ly = pt.galaxyLocalY;
 
-      // Apply each galaxy's unique 3D inclination
       const rx = lx * galCosZ[gi] - ly * galSinZ[gi];
       const ry1 = lx * galSinZ[gi] + ly * galCosZ[gi];
       const ry = ry1 * galCosX[gi] - lz * galSinX[gi];
       const rz = ry1 * galSinX[gi] + lz * galCosX[gi];
 
-      const gx = g.center.x * galExpansion + rx;
-      const gy = g.center.y * galExpansion + ry;
-      const gz = g.center.z * galExpansion + rz;
+      // Neighboring galaxies rush outward past edges as we zoom into our home galaxy -> Solar System!
+      const pushOut = gi === 0 ? 1 - galIntoSolarZoom * 0.85 : 1 + galIntoSolarZoom * 2.5;
+      const gx = g.center.x * galExpansion * pushOut + rx;
+      const gy = g.center.y * galExpansion * pushOut + ry;
+      const gz = g.center.z * galExpansion * pushOut + rz;
 
       x = lerp(x, gx, wGalaxies);
       y = lerp(y, gy, wGalaxies);
@@ -604,14 +687,13 @@ export function renderCosmos3D(
     // Stage 3: Dive into swirling 3D Keplerian Solar System protoplanetary disk
     if (wSolar > 0.001) {
       const sTheta = pt.solarTheta + spinT * pt.solarSpeed * 0.42;
-      const sx0 = Math.cos(sTheta) * pt.solarR;
-      const sz0 = Math.sin(sTheta) * pt.solarR;
-      const sy0 = pt.solarY;
-      // Tilted gracefully toward the camera
-      const tilt = 0.42;
-      const sx = sx0;
-      const sy = sy0 * Math.cos(tilt) + sz0 * Math.sin(tilt);
-      const sz = -sy0 * Math.sin(tilt) + sz0 * Math.cos(tilt);
+      const diskScale = lerp(1, 0.09, solarToMwPullback);
+      const sx0 = Math.cos(sTheta) * pt.solarR * diskScale;
+      const sz0 = Math.sin(sTheta) * pt.solarR * diskScale;
+      const sy0 = pt.solarY * diskScale;
+      const sx = lerp(0, mwEarth3D.x, solarToMwPullback) + sx0;
+      const sy = lerp(0, mwEarth3D.y, solarToMwPullback) + sy0 * Math.cos(solarTilt) + sz0 * Math.sin(solarTilt);
+      const sz = lerp(0, mwEarth3D.z, solarToMwPullback) - sy0 * Math.sin(solarTilt) + sz0 * Math.cos(solarTilt);
 
       x = lerp(x, sx, wSolar);
       y = lerp(y, sy, wSolar);
@@ -626,7 +708,6 @@ export function renderCosmos3D(
       const mx0 = Math.cos(mTheta) * pt.mwR * barStretch;
       const mz0 = Math.sin(mTheta) * pt.mwR * (pt.mwInBulge ? 0.65 : 1.0);
       const my0 = pt.mwY;
-      const mwTilt = 0.56;
       const mx = mx0;
       const my = my0 * Math.cos(mwTilt) + mz0 * Math.sin(mwTilt);
       const mz = -my0 * Math.sin(mwTilt) + mz0 * Math.cos(mwTilt);
@@ -636,20 +717,15 @@ export function renderCosmos3D(
       z = lerp(z, mz, wMilkyWay);
     }
 
-    const yawNow = lerp(baseYaw, baseYaw * 0.28, Math.max(wSolar, wMilkyWay));
-    const pitchNow = lerp(basePitch, 0.28, Math.max(wSolar, wMilkyWay));
-    const proj = project3D({ x, y, z }, yawNow, pitchNow, camDist, cx, cy, focal);
+    const proj = project3D(shift({ x, y, z }), yawNow, pitchNow, camDist, cx, cy, focal);
     if (!proj.visible) continue;
-    if (proj.sx < -4 || proj.sx > w + 4 || proj.sy < -4 || proj.sy > h + 4) continue;
+    if (proj.sx < -24 || proj.sx > w + 24 || proj.sy < -24 || proj.sy > h + 24) continue;
 
-    // Color evolves organically across cosmic physics:
-    // Hot white-gold plasma -> amber hydrogen web -> sapphire first stars -> golden/blue galaxies -> warm golden solar disk -> Milky Way
     let cr = 248;
     let cg = 232;
     let cb = 196;
 
     if (wSolar > 0.35) {
-      // Warm glowing golden protoplanetary dust
       cr = 255;
       cg = Math.round(182 + pt.colorSeed * 56);
       cb = Math.round(98 + pt.colorSeed * 62);
@@ -664,7 +740,6 @@ export function renderCosmos3D(
         cb = 255;
       }
     } else if (wDawn > 0.2) {
-      // Brilliant newborn blue Population III stars
       cr = Math.round(156 + pt.colorSeed * 90);
       cg = Math.round(205 + pt.colorSeed * 48);
       cb = 255;
@@ -682,7 +757,25 @@ export function renderCosmos3D(
     const depthFade = clamp(1.45 - proj.depth * 0.34, 0.18, 1);
     const twinkle = reducedMotion ? 0.9 : 0.72 + 0.28 * Math.sin(animTime * 1.8 + pt.twinkleOffset);
     const alpha = opacity * depthFade * twinkle * (0.45 + 0.45 * clamp(proj.scale / (minDim * 0.45), 0.3, 1.2));
-    const r = pt.size * clamp(proj.scale / (minDim * 0.48), 0.55, 1.8);
+    const r = pt.size * clamp(proj.scale / (minDim * 0.48), 0.55, 1.85);
+
+    // Subtle radial optical streak during active Powers-of-Ten dive so motion direction is unmistakable!
+    if (streakAmt > 0.035 && i % 3 === 0) {
+      const dx = proj.sx - cx;
+      const dy = proj.sy - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 14) {
+        const tailLen = Math.min(dist * 0.32, (6 + dist * 0.12) * streakAmt * 3.1);
+        const ux = dx / dist;
+        const uy = dy / dist;
+        ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${clamp(alpha * 0.52, 0, 0.65)})`;
+        ctx.lineWidth = Math.max(0.7, r * 0.85);
+        ctx.beginPath();
+        ctx.moveTo(proj.sx, proj.sy);
+        ctx.lineTo(proj.sx - ux * tailLen, proj.sy - uy * tailLen);
+        ctx.stroke();
+      }
+    }
 
     ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${clamp(alpha, 0, 0.95)})`;
     ctx.beginPath();
@@ -691,64 +784,89 @@ export function renderCosmos3D(
   }
   ctx.restore();
 
-  // 8. Pale Blue Dot Editorial Callout locked onto the orbiting Orion Arm of our 3D Milky Way!
-  if (yearsAgo <= 4_540_000_000 && wMilkyWay > 0.35) {
-    const earthArmAngle = 0.32 + spinT * 0.14;
-    const ex0 = Math.cos(earthArmAngle) * 0.62;
-    const ez0 = Math.sin(earthArmAngle) * 0.62;
-    const mwTilt = 0.56;
-    const ep = project3D(
-      { x: ex0, y: ez0 * Math.sin(mwTilt), z: ez0 * Math.cos(mwTilt) },
-      baseYaw * 0.28,
-      0.28,
-      camDist,
-      cx,
-      cy,
-      focal
-    );
+  // 8. Pale Blue Dot / Zoom Target Lock Reticle locked onto Earth's actual 3D coordinate!
+  const showEarthCallout = yearsAgo <= 4_540_000_000 && wMilkyWay > 0.35;
+  const showDiveReticle = diveZoom > 0.02 && diveZoom < 0.72;
+  if (showEarthCallout || showDiveReticle) {
+    const target3D = showEarthCallout ? mwEarth3D : lockTarget;
+    const ep = project3D(shift(target3D), yawNow, pitchNow, camDist, cx, cy, focal);
     if (ep.visible) {
       const pulse = reducedMotion ? 1 : 0.85 + 0.15 * Math.sin(animTime * 2.4);
-      const dirX = ep.sx >= cx ? 1 : -1;
-      const elbowX = ep.sx + dirX * 26;
-      const elbowY = ep.sy - 28;
-      const labelW = 74;
-      const pillX = dirX > 0 ? elbowX : elbowX - labelW;
+      const reticleFade = showDiveReticle ? Math.sin(clamp((diveZoom - 0.02) / 0.68, 0, 1) * Math.PI) : 0;
 
       ctx.save();
-      ctx.globalAlpha = opacity * clamp(wMilkyWay * 1.2, 0, 1);
+      if (showDiveReticle) {
+        // Expanding/contracting Powers-of-Ten target lock ring centered right on our destination
+        const lockR = lerp(26, 10, smoothstep(0.02, 0.42, diveZoom)) * (1 + diveAccel * 2.2);
+        ctx.globalAlpha = opacity * reticleFade;
+        ctx.strokeStyle = 'rgba(116, 224, 198, 0.88)';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.arc(ep.sx, ep.sy, lockR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
 
-      ctx.strokeStyle = 'rgba(88, 196, 168, 0.9)';
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.arc(ep.sx, ep.sy, 11.5 * pulse, 0, Math.PI * 2);
-      ctx.stroke();
+        // Crisp 4-axis observatory crosshair ticks
+        const tickIn = lockR + 4;
+        const tickOut = lockR + 11;
+        ctx.strokeStyle = 'rgba(243, 239, 230, 0.7)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(ep.sx - tickOut, ep.sy);
+        ctx.lineTo(ep.sx - tickIn, ep.sy);
+        ctx.moveTo(ep.sx + tickIn, ep.sy);
+        ctx.lineTo(ep.sx + tickOut, ep.sy);
+        ctx.moveTo(ep.sx, ep.sy - tickOut);
+        ctx.lineTo(ep.sx, ep.sy - tickIn);
+        ctx.moveTo(ep.sx, ep.sy + tickIn);
+        ctx.lineTo(ep.sx, ep.sy + tickOut);
+        ctx.stroke();
+      }
 
-      ctx.fillStyle = '#9cf5de';
-      ctx.beginPath();
-      ctx.arc(ep.sx, ep.sy, 3.2, 0, Math.PI * 2);
-      ctx.fill();
+      if (showEarthCallout && diveZoom < 0.35) {
+        const calloutFade = clamp(1 - diveZoom / 0.3, 0, 1);
+        const dirX = ep.sx >= cx ? 1 : -1;
+        const elbowX = ep.sx + dirX * 26;
+        const elbowY = ep.sy - 28;
+        const labelW = 74;
+        const pillX = dirX > 0 ? elbowX : elbowX - labelW;
 
-      ctx.strokeStyle = 'rgba(243, 239, 230, 0.6)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(ep.sx + dirX * 9, ep.sy - 8);
-      ctx.lineTo(elbowX, elbowY);
-      ctx.stroke();
+        ctx.globalAlpha = opacity * clamp(wMilkyWay * 1.2, 0, 1) * calloutFade;
 
-      // Crisp dark pill backing for 100% legibility anywhere over the galaxy
-      ctx.fillStyle = 'rgba(7, 10, 16, 0.82)';
-      ctx.strokeStyle = 'rgba(88, 196, 168, 0.45)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(pillX, elbowY - 12, labelW, 20, 10);
-      ctx.fill();
-      ctx.stroke();
+        ctx.strokeStyle = 'rgba(88, 196, 168, 0.9)';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.arc(ep.sx, ep.sy, 11.5 * pulse, 0, Math.PI * 2);
+        ctx.stroke();
 
-      ctx.fillStyle = '#f3efe6';
-      ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('OUR EARTH', pillX + labelW * 0.5, elbowY + 1.5);
-      ctx.textAlign = 'start';
+        ctx.fillStyle = '#9cf5de';
+        ctx.beginPath();
+        ctx.arc(ep.sx, ep.sy, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(243, 239, 230, 0.6)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(ep.sx + dirX * 9, ep.sy - 8);
+        ctx.lineTo(elbowX, elbowY);
+        ctx.stroke();
+
+        // Crisp dark pill backing for 100% legibility anywhere over the galaxy
+        ctx.fillStyle = 'rgba(7, 10, 16, 0.82)';
+        ctx.strokeStyle = 'rgba(88, 196, 168, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(pillX, elbowY - 12, labelW, 20, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#f3efe6';
+        ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('OUR EARTH', pillX + labelW * 0.5, elbowY + 1.5);
+        ctx.textAlign = 'start';
+      }
       ctx.restore();
     }
   }

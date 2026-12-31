@@ -87,15 +87,25 @@ export const App: React.FC = () => {
   // Movie Mode smooth animation loop
   const stateRef = useRef({ tab, yearsAgo, scaleMode, speed, autoZoom });
   stateRef.current = { tab, yearsAgo, scaleMode, speed, autoZoom };
+  const zoomHoldUntilRef = useRef<number>(0);
 
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying) {
+      zoomHoldUntilRef.current = 0;
+      return;
+    }
     let rafId = 0;
     let lastTs = performance.now();
 
     const step = (now: number) => {
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
+
+      // Hold the timeline clock briefly while a Powers-of-Ten camera dive is in flight
+      if (now < zoomHoldUntilRef.current) {
+        rafId = requestAnimationFrame(step);
+        return;
+      }
 
       const { tab: curTab, yearsAgo: curY, scaleMode: curScale, speed: curSpeed, autoZoom: curAutoZoom } =
         stateRef.current;
@@ -105,16 +115,18 @@ export const App: React.FC = () => {
       const curProgress = yearsAgoToProgress(curTab, curY, curScale);
       const nextProgress = curProgress + dt * baseRate * curSpeed;
 
-      // In Auto-Zoom documentary mode, seamlessly zoom into the next nested era
+      // In Auto-Zoom documentary mode, execute a full spatial zoom into the next nested scale
       if (curAutoZoom) {
         const nextY = progressToYearsAgo(curTab, Math.min(1, nextProgress), curScale);
         if (curTab === 'universe' && nextY <= TAB_BOUNDS.life.maxYearsAgo) {
+          zoomHoldUntilRef.current = now + 2050;
           setTab('life');
           setYearsAgo(TAB_BOUNDS.life.maxYearsAgo);
           rafId = requestAnimationFrame(step);
           return;
         }
         if (curTab === 'life' && nextY <= TAB_BOUNDS.humanity.maxYearsAgo) {
+          zoomHoldUntilRef.current = now + 1700;
           setTab('humanity');
           setYearsAgo(TAB_BOUNDS.humanity.maxYearsAgo);
           rafId = requestAnimationFrame(step);
@@ -283,7 +295,15 @@ export const App: React.FC = () => {
             <div className="stage-hud-top">
               <span className={`stage-badge stage-badge--${tab}`}>
                 {tab === 'universe'
-                  ? `Observable Universe · ${metrics.diameterBillionLy < 1 ? `${Math.round(metrics.diameterBillionLy * 1000)}M` : Math.round(metrics.diameterBillionLy) + 'B'} light-years`
+                  ? yearsAgo >= 13_780_000_000
+                    ? 'Early Universe · Expanding Plasma'
+                    : yearsAgo >= 13_450_000_000
+                    ? 'Cosmic Web · First Stars Igniting'
+                    : yearsAgo >= 5_500_000_000
+                    ? `Observable Universe · ${metrics.diameterBillionLy < 1 ? `${Math.round(metrics.diameterBillionLy * 1000)}M` : Math.round(metrics.diameterBillionLy) + 'B'} light-years`
+                    : yearsAgo >= 4_100_000_000
+                    ? 'Solar System · Birth of Sun & Earth'
+                    : 'Milky Way Galaxy · 100,000 light-years'
                   : tab === 'life'
                   ? `${getPaleoContinentLabel(yearsAgo)} · ${Math.round(metrics.earthTempC)}°C`
                   : `Planet Earth · ${metrics.continentsSettled} of 6 Continents Settled`}

@@ -177,6 +177,7 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
   const [isDraggingGlobe, setIsDraggingGlobe] = useState(false);
   const [hasSpunGlobe, setHasSpunGlobe] = useState(false);
   const [isDraggingScrub, setIsDraggingScrub] = useState(false);
+  const [isZoomingScale, setIsZoomingScale] = useState(false);
 
   const parallaxRef = useRef({ targetX: 0, targetY: 0, curX: 0, curY: 0 });
 
@@ -213,7 +214,20 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
     let lastTs = performance.now();
 
     const targetZoomFor = (t: TabId) => (t === 'universe' ? 0 : t === 'life' ? 1 : 2);
+    const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
     let currentZoom = targetZoomFor(stateRef.current.tab);
+    let zoomAnim = {
+      from: currentZoom,
+      to: currentZoom,
+      elapsed: 1,
+      duration: 1,
+      active: false,
+    };
+    let lastRequestedTarget = currentZoom;
+    let lastNonZeroDir = 1; // +1 = zooming in, -1 = zooming out
+    let lastUniverseYearsAgo = stateRef.current.yearsAgo;
+    let reportedZooming = false;
 
     const renderFrame = (now: number) => {
       const dt = Math.min(0.05, (now - lastTs) / 1000);
@@ -221,13 +235,65 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
 
       const { tab: activeTab, yearsAgo: currentYearsAgo, isPlaying: playingNow, speed: playSpeed } = stateRef.current;
 
+      const targetZoom = targetZoomFor(activeTab);
+      if (targetZoom !== lastRequestedTarget) {
+        lastRequestedTarget = targetZoom;
+        if (reducedMotion) {
+          currentZoom = targetZoom;
+          zoomAnim.active = false;
+        } else {
+          const span = Math.abs(targetZoom - currentZoom);
+          lastNonZeroDir = targetZoom > currentZoom ? 1 : -1;
+          zoomAnim = {
+            from: currentZoom,
+            to: targetZoom,
+            elapsed: 0,
+            // Deliberate documentary Powers-of-Ten timing:
+            // Universe <-> Earth: ~2.1s | Life <-> Humanity: ~1.75s | Universe <-> Humanity: ~2.8s
+            duration: span > 1.2 ? 2.8 : targetZoom === 2 || currentZoom > 1.2 ? 1.75 : 2.1,
+            active: span > 0.005,
+          };
+        }
+      }
+
+      // Track the exact Universe timestamp whenever on Universe tab so diving IN never cuts on frame 1!
+      if (activeTab === 'universe') {
+        lastUniverseYearsAgo = currentYearsAgo;
+      }
+
+      const prevZoom = currentZoom;
+      if (zoomAnim.active) {
+        zoomAnim.elapsed += dt;
+        const rawT = clamp(zoomAnim.elapsed / zoomAnim.duration, 0, 1);
+        const eased = easeInOutCubic(rawT);
+        currentZoom = lerp(zoomAnim.from, zoomAnim.to, eased);
+        if (rawT >= 1) {
+          currentZoom = zoomAnim.to;
+          zoomAnim.active = false;
+        }
+      } else {
+        currentZoom = targetZoom;
+      }
+
+      if (zoomAnim.active !== reportedZooming) {
+        reportedZooming = zoomAnim.active;
+        setIsZoomingScale(reportedZooming);
+      }
+
+      const zoomVel = dt > 0.0001 ? (currentZoom - prevZoom) / dt : 0;
+      const zoomSpeedAbs = Math.abs(zoomVel);
+
       if (!reducedMotion) {
         animTime += dt;
-        const starSpeed = playingNow ? 0.065 * playSpeed : 0.01;
+        // Stars accelerate forward when zooming IN and stream backward when zooming OUT!
+        const baseStarSpeed = playingNow ? 0.065 * playSpeed : 0.01;
+        const zoomStarBoost = zoomVel * 0.42;
+        const totalStarStep = dt * (baseStarSpeed + zoomStarBoost);
         for (let i = 0; i < bgStars.length; i++) {
           const st = bgStars[i];
-          st.z -= dt * starSpeed;
+          st.z -= totalStarStep;
           if (st.z <= 0.04) st.z += 0.96;
+          else if (st.z >= 1.0) st.z -= 0.96;
         }
       }
 
@@ -248,13 +314,6 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
       const cy = h * 0.5;
       const minDim = Math.min(w, h);
 
-      const targetZoom = targetZoomFor(activeTab);
-      if (reducedMotion) {
-        currentZoom = targetZoom;
-      } else {
-        currentZoom += (targetZoom - currentZoom) * Math.min(1, dt * 3.8);
-      }
-
       const pRef = parallaxRef.current;
       pRef.curX += (pRef.targetX - pRef.curX) * Math.min(1, dt * 4);
       pRef.curY += (pRef.targetY - pRef.curY) * Math.min(1, dt * 4);
@@ -263,19 +322,41 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
       ctx.fillStyle = '#04060a';
       ctx.fillRect(0, 0, w, h);
 
-      // 2. Continuous 3D forward-flying background starfield (bridges Universe -> Earth smoothly!)
-      const starVis = currentZoom > 0.3 ? 0.88 : clamp((13_740_000_000 - currentYearsAgo) / 300_000_000, 0, 1) * 0.58;
+      // 2. Continuous 3D forward/backward starfield with subtle radial optical streaks during zooms!
+      const starVis =
+        currentZoom > 0.25 ? 0.9 : clamp((13_740_000_000 - currentYearsAgo) / 300_000_000, 0, 1) * 0.58;
       if (starVis > 0.01) {
+        const starStreak = reducedMotion ? 0 : clamp(zoomSpeedAbs * 0.45, 0, 0.85);
         ctx.save();
         for (let i = 0; i < bgStars.length; i++) {
           const st = bgStars[i];
           const invZ = 1 / (0.35 + st.z * 1.45);
           const sx = cx + st.x * w * 0.44 * invZ + pRef.curX * 10 * (1 - st.z);
           const sy = cy + st.y * h * 0.44 * invZ + pRef.curY * 8 * (1 - st.z);
-          if (sx < -6 || sx > w + 6 || sy < -6 || sy > h + 6) continue;
+          if (sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
           const depthFade = clamp((1 - st.z) * 1.4, 0, 1) * clamp((st.z - 0.05) * 6, 0, 1);
           const twinkle = reducedMotion ? 0.85 : 0.65 + 0.35 * Math.sin(animTime * 1.5 + st.twinkleOffset);
-          ctx.globalAlpha = starVis * depthFade * twinkle * 0.78;
+          const alpha = starVis * depthFade * twinkle * 0.78;
+
+          if (starStreak > 0.05) {
+            const dx = sx - cx;
+            const dy = sy - cy;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 12) {
+              const tail = Math.min(dist * 0.35, (8 + dist * 0.14) * starStreak * (1.2 - st.z * 0.6));
+              const ux = dx / dist;
+              const uy = dy / dist;
+              ctx.globalAlpha = alpha * 0.65;
+              ctx.strokeStyle = st.hue;
+              ctx.lineWidth = Math.max(0.75, st.size * 0.85);
+              ctx.beginPath();
+              ctx.moveTo(sx, sy);
+              ctx.lineTo(sx - ux * tail, sy - uy * tail);
+              ctx.stroke();
+            }
+          }
+
+          ctx.globalAlpha = alpha;
           ctx.fillStyle = st.hue;
           ctx.beginPath();
           ctx.arc(sx, sy, st.size * (0.55 + (1 - st.z) * 0.8), 0, Math.PI * 2);
@@ -286,19 +367,21 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
 
       // =====================================================================
       // LAYER A: REAL-TIME 3D PARTICLE COSMOLOGY (ZERO STILL PHOTOS!)
-      // Driven smoothly by perceptual Universe story progress [0..1]
+      // Camera tracks Earth's 3D coordinate & dives exponentially into it!
       // =====================================================================
-      const universeOpacity = clamp(1 - Math.pow(clamp(currentZoom, 0, 1), 1.35) * 1.12, 0, 1);
+      const universeOpacity = clamp(1 - Math.pow(clamp((currentZoom - 0.04) / 0.62, 0, 1), 1.45), 0, 1);
       if (universeOpacity > 0.006) {
-        const uStoryProgress = yearsAgoToProgress('universe', currentYearsAgo, 'story');
+        const cosmosTime = activeTab === 'universe' ? currentYearsAgo : lastUniverseYearsAgo;
+        const uStoryProgress = yearsAgoToProgress('universe', cosmosTime, 'story');
         renderCosmos3D(ctx, cosmosSim, {
           w,
           h,
           uProgress: uStoryProgress,
-          yearsAgo: currentYearsAgo,
+          yearsAgo: cosmosTime,
           animTime,
           opacity: universeOpacity,
           diveZoom: clamp(currentZoom, 0, 1),
+          diveSpeed: zoomVel,
           parallaxX: pRef.curX,
           parallaxY: pRef.curY,
           reducedMotion,
@@ -306,9 +389,105 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
       }
 
       // =====================================================================
-      // LAYER B: RAZOR-SHARP 3D VECTOR EARTH WITH REAL SLIDING TECTONIC PLATES
+      // LAYER A.5: POWERS-OF-TEN SOLAR SYSTEM ORBITAL CORRIDOR (currentZoom 0.18 -> 0.82)
+      // Visually bridges Milky Way <-> Planet Earth so you watch the Sun & orbital rings
+      // expand past the camera as our Pale Blue Dot on the 3rd orbit grows into Planet Earth!
       // =====================================================================
-      const earthOpacity = clamp((currentZoom - 0.14) / 0.72, 0, 1);
+      if (currentZoom > 0.16 && currentZoom < 0.84) {
+        const cT = clamp((currentZoom - 0.18) / 0.62, 0, 1);
+        const envIn = clamp(cT / 0.24, 0, 1);
+        const envOut = clamp((1 - cT) / 0.28, 0, 1);
+        const corridorAlpha = envIn * envOut;
+
+        if (corridorAlpha > 0.01) {
+          // Exponentially expand Earth's orbital radius from 16px (galactic scale) -> 2.8 * minDim (planetary arrival)
+          const earthOrbitRx = minDim * 0.032 * Math.pow(95, cT);
+          const orbitTilt = 0.44;
+          const earthOrbitRy = earthOrbitRx * orbitTilt;
+
+          // Place the Sun at the left focus so Earth's 3rd orbit passes cleanly RIGHT THROUGH screen center (cx, cy)!
+          const sunX = cx - earthOrbitRx;
+          const sunY = cy;
+
+          ctx.save();
+          ctx.globalAlpha = corridorAlpha;
+
+          // Subtle concentric planetary orbits (Mercury 0.39, Venus 0.72, Earth 1.00, Mars 1.52 AU)
+          const orbits = [
+            { au: 0.39, color: 'rgba(235, 198, 146, 0.26)', width: 0.8, isEarth: false },
+            { au: 0.72, color: 'rgba(238, 214, 174, 0.32)', width: 0.9, isEarth: false },
+            { au: 1.0, color: 'rgba(88, 196, 168, 0.68)', width: 1.4, isEarth: true },
+            { au: 1.52, color: 'rgba(224, 146, 114, 0.24)', width: 0.8, isEarth: false },
+          ];
+
+          for (const orb of orbits) {
+            const rx = earthOrbitRx * orb.au;
+            const ry = earthOrbitRy * orb.au;
+            ctx.strokeStyle = orb.color;
+            ctx.lineWidth = orb.width;
+            ctx.beginPath();
+            ctx.ellipse(sunX, sunY, rx, ry, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Tiny companion inner planets gliding along their orbits
+            if (!orb.isEarth && rx > 18 && rx < minDim * 2.2) {
+              const pAng = orb.au * 4.2 + (reducedMotion ? 0 : animTime * (0.4 / orb.au));
+              const px = sunX + Math.cos(pAng) * rx;
+              const py = sunY + Math.sin(pAng) * ry;
+              if (px > -12 && px < w + 12 && py > -12 && py < h + 12) {
+                ctx.fillStyle = orb.au < 1 ? '#e8cfa6' : '#e09574';
+                ctx.beginPath();
+                ctx.arc(px, py, clamp(2 + cT * 3.5, 1.5, 4.5), 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+          }
+
+          // Luminous Golden Sun at the orbital focus (sweeps smoothly off-left as we dive onto Earth!)
+          if (sunX > -minDim * 0.9) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            const sunR = clamp(10 + earthOrbitRx * 0.22, 10, minDim * 0.42);
+            const sunG = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, sunR);
+            sunG.addColorStop(0, `rgba(255, 253, 240, ${corridorAlpha * 0.95})`);
+            sunG.addColorStop(0.24, `rgba(255, 214, 134, ${corridorAlpha * 0.72})`);
+            sunG.addColorStop(0.58, `rgba(238, 152, 72, ${corridorAlpha * 0.22})`);
+            sunG.addColorStop(1, 'rgba(238, 152, 72, 0)');
+            ctx.fillStyle = sunG;
+            ctx.beginPath();
+            ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // Luminous Pale Blue Dot seed glowing at (cx, cy) right on the 3rd orbit before the 3D globe expands out of it!
+          if (cT < 0.65) {
+            const dotFade = clamp(1 - (cT - 0.35) / 0.3, 0, 1);
+            const dotR = lerp(3.2, 12, cT / 0.65);
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            const dg = ctx.createRadialGradient(cx, cy, 0, cx, cy, dotR * 2.8);
+            dg.addColorStop(0, `rgba(218, 255, 246, ${corridorAlpha * dotFade})`);
+            dg.addColorStop(0.35, `rgba(88, 196, 168, ${corridorAlpha * dotFade * 0.75})`);
+            dg.addColorStop(1, 'rgba(88, 196, 168, 0)');
+            ctx.fillStyle = dg;
+            ctx.beginPath();
+            ctx.arc(cx, cy, dotR * 2.8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          ctx.restore();
+        }
+      }
+
+      // =====================================================================
+      // LAYER B: RAZOR-SHARP 3D VECTOR EARTH WITH REAL SLIDING TECTONIC PLATES
+      // Grows continuously out of the Pale Blue Dot at (cx, cy) on its orbit!
+      // And when zooming Life <-> Humanity, executes an orbital close-up dive into East Africa!
+      // =====================================================================
+      const earthArriveT = clamp((currentZoom - 0.42) / 0.58, 0, 1);
+      const earthOpacity = clamp((currentZoom - 0.4) / 0.16, 0, 1);
       if (earthOpacity > 0.008) {
         const ctrl = globeCtrlRef.current;
         const earthYearsAgo = Math.min(currentYearsAgo, 4_540_000_000);
@@ -326,7 +505,7 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
         if (!ctrl.dragging) {
           const focus = !ctrl.userControlled ? getTargetGlobeFocus(activeTab, currentYearsAgo) : null;
           if (focus) {
-            const easeRate = reducedMotion ? 1 : Math.min(1, dt * 3.8);
+            const easeRate = reducedMotion ? 1 : Math.min(1, dt * 4.4);
             ctrl.camLonDeg += wrapDegDelta(focus.lon - ctrl.camLonDeg) * easeRate;
             ctrl.camLatDeg += (focus.lat - ctrl.camLatDeg) * easeRate;
             ctrl.velLon *= 0.85;
@@ -344,8 +523,16 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
           }
         }
 
-        const easedScale = Math.pow(earthOpacity, 0.78);
-        const globeRadius = minDim * lerp(0.08, lerp(0.37, 0.43, clamp(currentZoom - 1, 0, 1)), easedScale);
+        // Exponential perspective growth from Pale Blue Dot (0.01 * minDim) -> Full Planet (0.37 * minDim)
+        const basePlanetRadius = minDim * (0.01 + Math.pow(earthArriveT, 2.2) * 0.36);
+        // Orbital Close-Up Dive when transitioning Life on Earth <-> Humanity!
+        // Swells smoothly up to 0.62 * minDim (dramatic close-up over East Africa!) then eases to 0.43 interactive globe
+        const humT = clamp(currentZoom - 1, 0, 1);
+        const orbitalDiveBump = Math.sin(humT * Math.PI) * 0.21;
+        const globeRadius =
+          currentZoom <= 1
+            ? basePlanetRadius
+            : minDim * (lerp(0.37, 0.43, humT) + (reducedMotion ? 0 : orbitalDiveBump));
 
         const hadeanFactor = clamp((earthYearsAgo - 3_900_000_000) / 600_000_000, 0, 1);
         const archeanFactor = clamp(1 - Math.abs(earthYearsAgo - 3_100_000_000) / 900_000_000, 0, 1);
@@ -653,8 +840,109 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
           ctx.restore();
         }
 
+        // 9. Orbital Descent Target Reticle during Life <-> Humanity zoom (locks onto Cradle of Humanity!)
+        if (currentZoom > 1.04 && currentZoom < 1.94) {
+          const humZoomT = clamp((currentZoom - 1.04) / 0.9, 0, 1);
+          const reticleAlpha = Math.sin(humZoomT * Math.PI);
+          const focusLoc = getTargetGlobeFocus('humanity', Math.min(currentYearsAgo, 300_000)) ?? { lat: 2, lon: 34 };
+          if (frontDot(focusLoc.lon, focusLoc.lat) > 0.06) {
+            const pt = projection([focusLoc.lon, focusLoc.lat]);
+            if (pt) {
+              const lockR = lerp(globeRadius * 0.24, globeRadius * 0.09, humZoomT);
+              ctx.save();
+              ctx.globalAlpha = reticleAlpha * 0.92;
+              ctx.strokeStyle = 'rgba(255, 198, 128, 0.9)';
+              ctx.lineWidth = 1.4;
+              ctx.setLineDash([5, 4]);
+              ctx.beginPath();
+              ctx.arc(pt[0], pt[1], lockR, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.setLineDash([]);
+
+              // Warm orbital bloom right as first human fires ignite
+              ctx.globalCompositeOperation = 'lighter';
+              const bloomR = lockR * 1.4;
+              const bg = ctx.createRadialGradient(pt[0], pt[1], 0, pt[0], pt[1], bloomR);
+              bg.addColorStop(0, `rgba(255, 224, 152, ${reticleAlpha * 0.55})`);
+              bg.addColorStop(0.5, `rgba(235, 138, 90, ${reticleAlpha * 0.22})`);
+              bg.addColorStop(1, 'rgba(235, 138, 90, 0)');
+              ctx.fillStyle = bg;
+              ctx.beginPath();
+              ctx.arc(pt[0], pt[1], bloomR, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
+          }
+        }
+
         ctx.restore(); // end sphere clip
         ctx.restore(); // end earth opacity
+      }
+
+      // =====================================================================
+      // LAYER D: LIVE EDITORIAL SCALE-ZOOM TELEMETRY PILL (Only during zoom!)
+      // Clearly shows HOW we are traveling across orders of magnitude!
+      // =====================================================================
+      const zoomTransitionEnv = zoomAnim.active
+        ? Math.sin(clamp(zoomAnim.elapsed / zoomAnim.duration, 0, 1) * Math.PI)
+        : 0;
+      if (zoomTransitionEnv > 0.04 && !reducedMotion) {
+        const zoomingIn = lastNonZeroDir > 0;
+        let scaleLabel = '';
+        let accentHex = '#58c4a8';
+
+        if (currentZoom < 0.28) {
+          scaleLabel = 'Milky Way · 100,000 light-years';
+          accentHex = '#e6b96a';
+        } else if (currentZoom < 0.58) {
+          scaleLabel = 'Solar System · 150 million km';
+          accentHex = '#e6b96a';
+        } else if (currentZoom < 1.04) {
+          scaleLabel = 'Planet Earth · 12,742 km';
+          accentHex = '#58c4a8';
+        } else if (currentZoom < 1.56) {
+          scaleLabel = zoomingIn ? 'Descending to East Africa' : 'Pulling Back to Planetary Orbit';
+          accentHex = '#eb8a5a';
+        } else {
+          scaleLabel = 'Human World · 300,000-Year Scale';
+          accentHex = '#eb8a5a';
+        }
+
+        const dirLabel = zoomingIn ? '↘ ZOOMING IN' : '↖ ZOOMING OUT';
+        const fullText = `${dirLabel}  ·  ${scaleLabel}`;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(zoomTransitionEnv * 1.45, 0, 0.96);
+        ctx.font = '600 10.5px "JetBrains Mono", "Plus Jakarta Sans", monospace';
+        const textW = ctx.measureText(fullText).width;
+        const pillW = Math.min(w - 28, textW + 26);
+        const pillH = 26;
+        const pillX = cx - pillW * 0.5;
+        const pillY = 52; // sits cleanly below top-left badge on both desktop & mobile
+
+        // Frosted obsidian pill backdrop
+        ctx.fillStyle = 'rgba(7, 10, 16, 0.86)';
+        ctx.strokeStyle = `${accentHex}77`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(pillX, pillY, pillW, pillH, 13);
+        ctx.fill();
+        ctx.stroke();
+
+        // Mini continuous scale progress bar along the bottom edge of the pill
+        const barW = (pillW - 22) * clamp(currentZoom / 2, 0, 1);
+        ctx.fillStyle = 'rgba(243, 239, 230, 0.14)';
+        ctx.fillRect(pillX + 11, pillY + pillH - 4, pillW - 22, 1.5);
+        ctx.fillStyle = accentHex;
+        ctx.fillRect(pillX + 11, pillY + pillH - 4, Math.max(4, barW), 1.5);
+
+        ctx.fillStyle = '#f3efe6';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(fullText, cx, pillY + pillH * 0.45);
+        ctx.textAlign = 'start';
+        ctx.textBaseline = 'alphabetic';
+        ctx.restore();
       }
 
       ctx.restore();
@@ -666,8 +954,8 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
   }, []);
 
   const canSpinGlobe = tab === 'life' || tab === 'humanity';
-  const showEarthZoomBtn = tab === 'universe' && yearsAgo <= 4_540_000_000;
-  const showHumanityZoomBtn = tab === 'life' && yearsAgo <= 5_000_000;
+  const showEarthZoomBtn = !isZoomingScale && tab === 'universe' && yearsAgo <= 4_540_000_000;
+  const showHumanityZoomBtn = !isZoomingScale && tab === 'life' && yearsAgo <= 5_000_000;
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!canSpinGlobe) return;
@@ -748,7 +1036,7 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
         }
       />
 
-      {canSpinGlobe && !hasSpunGlobe && (
+      {canSpinGlobe && !hasSpunGlobe && !isZoomingScale && (
         <div className="stage-spin-hint" aria-hidden="true">
           <Move size={12} />
           <span>Drag globe to spin</span>

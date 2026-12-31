@@ -3,7 +3,12 @@ import { geoCircle, geoOrthographic, geoPath } from 'd3-geo';
 import { Move, Pause, Play } from 'lucide-react';
 import { TabId } from '../types';
 import { getCosmos3DSim, renderCosmos3D } from '../lib/cosmos3D';
-import { getTectonicWorld, getTransformedPlateGeoJSON, PlateId } from '../lib/tectonicPlates';
+import {
+  getAncientCratonsGeoJSON,
+  getTectonicWorld,
+  getTransformedPlateGeoJSON,
+  PlateId,
+} from '../lib/tectonicPlates';
 import { clamp, formatCompactTime, yearsAgoToProgress } from '../lib/timeScale';
 
 interface CosmicStageCanvasProps {
@@ -18,6 +23,46 @@ interface CosmicStageCanvasProps {
   onZoomIntoEarth: () => void;
   onZoomIntoHumanity: () => void;
 }
+
+interface PlayModeCue {
+  id: string;
+  tab: TabId;
+  startYearsAgo: number;
+  endYearsAgo: number;
+  title: string;
+  subtitle: string;
+}
+
+/** Curated occasional documentary lower-third labels shown briefly during Play mode */
+const PLAY_MODE_CUES: PlayModeCue[] = [
+  // Universe
+  { id: 'u-bb', tab: 'universe', startYearsAgo: 13_800_000_000, endYearsAgo: 13_799_850_000, title: 'The Big Bang', subtitle: 'Space and time begin' },
+  { id: 'u-cmb', tab: 'universe', startYearsAgo: 13_799_720_000, endYearsAgo: 13_750_000_000, title: 'First Light', subtitle: 'The universe turns transparent' },
+  { id: 'u-stars', tab: 'universe', startYearsAgo: 13_680_000_000, endYearsAgo: 13_420_000_000, title: 'First Stars', subtitle: 'Gravity ignites the dark' },
+  { id: 'u-gal', tab: 'universe', startYearsAgo: 13_250_000_000, endYearsAgo: 10_800_000_000, title: 'Galaxies Form', subtitle: 'Billions of spinning star worlds' },
+  { id: 'u-noon', tab: 'universe', startYearsAgo: 10_200_000_000, endYearsAgo: 7_200_000_000, title: 'Cosmic Noon', subtitle: 'Peak age of star birth' },
+  { id: 'u-sun', tab: 'universe', startYearsAgo: 5_200_000_000, endYearsAgo: 4_550_000_000, title: 'Our Sun Ignites', subtitle: 'A golden planet disk swirls to life' },
+  { id: 'u-mw', tab: 'universe', startYearsAgo: 4_100_000_000, endYearsAgo: 800_000_000, title: 'The Milky Way', subtitle: 'Our home spiral galaxy' },
+  // Life on Earth
+  { id: 'l-molten', tab: 'life', startYearsAgo: 4_540_000_000, endYearsAgo: 4_050_000_000, title: 'Molten Earth', subtitle: 'Magma ocean and cooling crust' },
+  { id: 'l-oceans', tab: 'life', startYearsAgo: 3_880_000_000, endYearsAgo: 3_000_000_000, title: 'First Oceans & Life', subtitle: 'Microbes in an ancient water world' },
+  { id: 'l-oxygen', tab: 'life', startYearsAgo: 2_550_000_000, endYearsAgo: 2_000_000_000, title: 'Oxygen Fills the Sky', subtitle: 'Blue oceans and breathable air' },
+  { id: 'l-rodinia', tab: 'life', startYearsAgo: 1_050_000_000, endYearsAgo: 790_000_000, title: 'Rodinia', subtitle: 'An early supercontinent forms' },
+  { id: 'l-snowball', tab: 'life', startYearsAgo: 725_000_000, endYearsAgo: 625_000_000, title: 'Snowball Earth', subtitle: 'Ice sheets span the globe' },
+  { id: 'l-cambrian', tab: 'life', startYearsAgo: 560_000_000, endYearsAgo: 455_000_000, title: 'Cambrian Explosion', subtitle: 'Complex animal life blooms' },
+  { id: 'l-forests', tab: 'life', startYearsAgo: 400_000_000, endYearsAgo: 325_000_000, title: 'First Forests', subtitle: 'Green life claims the continents' },
+  { id: 'l-pangaea', tab: 'life', startYearsAgo: 275_000_000, endYearsAgo: 205_000_000, title: 'Pangaea', subtitle: 'One supercontinent from pole to pole' },
+  { id: 'l-dinos', tab: 'life', startYearsAgo: 170_000_000, endYearsAgo: 92_000_000, title: 'Age of Dinosaurs', subtitle: 'Pangaea splits and oceans open' },
+  { id: 'l-impact', tab: 'life', startYearsAgo: 71_000_000, endYearsAgo: 58_000_000, title: 'Asteroid Impact', subtitle: 'Dinosaurs vanish, mammals rise' },
+  { id: 'l-ice', tab: 'life', startYearsAgo: 4_500_000, endYearsAgo: 500_000, title: 'Ice Ages', subtitle: 'Modern continents take shape' },
+  // Humanity
+  { id: 'h-origin', tab: 'humanity', startYearsAgo: 300_000, endYearsAgo: 215_000, title: 'First Humans', subtitle: 'Homo sapiens in East Africa' },
+  { id: 'h-out', tab: 'humanity', startYearsAgo: 82_000, endYearsAgo: 52_000, title: 'Out of Africa', subtitle: 'Journeys into Asia and Europe' },
+  { id: 'h-americas', tab: 'humanity', startYearsAgo: 22_000, endYearsAgo: 14_000, title: 'Into the Americas', subtitle: 'Crossing Ice Age land bridges' },
+  { id: 'h-farming', tab: 'humanity', startYearsAgo: 12_500, endYearsAgo: 8_500, title: 'Dawn of Farming', subtitle: 'First villages and harvests' },
+  { id: 'h-cities', tab: 'humanity', startYearsAgo: 5_800, endYearsAgo: 3_200, title: 'Cities & Writing', subtitle: 'Early civilizations emerge' },
+  { id: 'h-connected', tab: 'humanity', startYearsAgo: 700, endYearsAgo: 0, title: 'Connected World', subtitle: 'Humanity spans every continent' },
+];
 
 interface BgStar {
   x: number;
@@ -90,11 +135,13 @@ function wrapDegDelta(delta: number): number {
 
 function getTargetGlobeFocus(tab: TabId, yearsAgo: number): { lat: number; lon: number } | null {
   if (tab === 'life') {
-    if (yearsAgo <= 67_500_000 && yearsAgo >= 63_500_000) return { lat: 21, lon: -89.5 };
-    if (yearsAgo <= 165_000_000 && yearsAgo > 67_500_000) return { lat: 8, lon: -18 };
-    if (yearsAgo <= 310_000_000 && yearsAgo > 180_000_000) return { lat: 0, lon: 14 };
-    if (yearsAgo <= 560_000_000 && yearsAgo > 330_000_000) return { lat: -26, lon: 18 };
-    if (yearsAgo <= 1_150_000_000 && yearsAgo > 730_000_000) return { lat: 4, lon: 0 };
+    if (yearsAgo <= 67_500_000 && yearsAgo >= 63_500_000) return { lat: 21, lon: -89.5 }; // Chicxulub Yucatan
+    if (yearsAgo <= 130_000_000 && yearsAgo > 67_500_000) return { lat: -4, lon: 10 }; // Cretaceous South Atlantic & India
+    if (yearsAgo <= 185_000_000 && yearsAgo > 130_000_000) return { lat: 6, lon: -6 }; // Jurassic Central Atlantic rift
+    if (yearsAgo <= 310_000_000 && yearsAgo > 185_000_000) return { lat: -4, lon: 15 }; // Pangaea C-shape
+    if (yearsAgo <= 560_000_000 && yearsAgo > 330_000_000) return { lat: -42, lon: 15 }; // Southern Gondwana
+    if (yearsAgo <= 1_150_000_000 && yearsAgo > 730_000_000) return { lat: 0, lon: 0 }; // Rodinia around Laurentia
+    if (yearsAgo <= 2_100_000_000 && yearsAgo > 1_300_000_000) return { lat: 4, lon: -4 }; // Columbia/Nuna
     if (yearsAgo <= 4_000_000 && yearsAgo > 300_000) return { lat: 4, lon: 24 };
     return null;
   }
@@ -125,7 +172,7 @@ function getPlateFillColor(
     )})`;
   }
 
-  // Modern glacier-covered polar plates
+  // Modern glacier-covered polar plates (Antarctica stayed green & ice-free until ~34M ya!)
   if (plateId === 'antarctica' && yearsAgo < 34_000_000) {
     return '#d7e3ee';
   }
@@ -139,7 +186,6 @@ function getPlateFillColor(
   // Lush living biomes once land plants & forests thrive
   let living: [number, number, number] = [56, 114, 72];
   if (yearsAgo < 65_000_000) {
-    // Subtle realistic geographic hue nuances for modern continents
     if (plateId === 'arabia') living = [166, 140, 102];
     else if (plateId === 'australia') living = [148, 118, 84];
     else if (plateId === 'africa') living = [94, 120, 74];
@@ -147,7 +193,7 @@ function getPlateFillColor(
     else if (plateId === 'india') living = [76, 116, 68];
     else living = [58, 108, 70];
   } else if (yearsAgo < 300_000_000) {
-    // Lush warm Mesozoic & Paleozoic emerald
+    // Lush warm Mesozoic & Paleozoic emerald (including green temperate Antarctica!)
     living = plateId === 'africa' || plateId === 'arabia' ? [82, 116, 70] : [52, 112, 68];
   }
 
@@ -178,6 +224,70 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
   const [hasSpunGlobe, setHasSpunGlobe] = useState(false);
   const [isDraggingScrub, setIsDraggingScrub] = useState(false);
   const [isZoomingScale, setIsZoomingScale] = useState(false);
+
+  // Occasional documentary lower-third title card shown briefly during Play mode
+  const [activePlayCue, setActivePlayCue] = useState<{
+    id: string;
+    title: string;
+    subtitle: string;
+    visible: boolean;
+  } | null>(null);
+  const shownCueIdsRef = useRef<Set<string>>(new Set());
+  const lastCueTabRef = useRef<TabId>(tab);
+  const cueHideTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isPlaying) {
+      shownCueIdsRef.current.clear();
+      setActivePlayCue((prev) => (prev ? { ...prev, visible: false } : null));
+      if (cueHideTimerRef.current) {
+        window.clearTimeout(cueHideTimerRef.current);
+        cueHideTimerRef.current = null;
+      }
+      return;
+    }
+
+    if (tab !== lastCueTabRef.current) {
+      lastCueTabRef.current = tab;
+      shownCueIdsRef.current.clear();
+    }
+
+    if (isZoomingScale) {
+      setActivePlayCue((prev) => (prev ? { ...prev, visible: false } : null));
+      return;
+    }
+
+    const match = PLAY_MODE_CUES.find(
+      (c) =>
+        c.tab === tab &&
+        yearsAgo <= c.startYearsAgo &&
+        yearsAgo >= c.endYearsAgo &&
+        !shownCueIdsRef.current.has(c.id)
+    );
+
+    if (match) {
+      shownCueIdsRef.current.add(match.id);
+      if (cueHideTimerRef.current) {
+        window.clearTimeout(cueHideTimerRef.current);
+      }
+      setActivePlayCue({
+        id: match.id,
+        title: match.title,
+        subtitle: match.subtitle,
+        visible: true,
+      });
+      const holdMs = Math.round(clamp(2800 / Math.max(0.75, speed * 0.85), 1900, 3200));
+      cueHideTimerRef.current = window.setTimeout(() => {
+        setActivePlayCue((prev) => (prev && prev.id === match.id ? { ...prev, visible: false } : prev));
+      }, holdMs);
+    }
+  }, [isPlaying, isZoomingScale, tab, yearsAgo, speed]);
+
+  useEffect(() => {
+    return () => {
+      if (cueHideTimerRef.current) window.clearTimeout(cueHideTimerRef.current);
+    };
+  }, []);
 
   const parallaxRef = useRef({ targetX: 0, targetY: 0, curX: 0, curY: 0 });
 
@@ -610,51 +720,82 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
         ctx.fillStyle = oceanGrad;
         ctx.fillRect(cx - globeRadius, cy - globeRadius, globeRadius * 2, globeRadius * 2);
 
-        // 3. REAL SLIDING TECTONIC PLATES (Exact Natural Earth 110m geometry!)
-        // In the early Archean (> 2.2B), cratons are gradually emerging from the ocean
-        const cratonScaleVisibility =
-          earthYearsAgo > 3_950_000_000
-            ? 0.55
-            : earthYearsAgo > 2_000_000_000
-            ? clamp((4_000_000_000 - earthYearsAgo) / 1_600_000_000, 0.35, 1)
-            : 1;
+        // 3. AUTHENTIC DEEP-TIME CONTINENTS
+        // 4.54B -> 1.18B ya: Authentic Hadean basaltic crusts, Archean volcanic cratons, & Columbia (Nuna)
+        // 1.18B -> 920M ya : Smooth cross-fade into our 12 mathematically fitted tectonic plates
+        // 920M  -> 0 ya    : Exact 12-plate Rodinia -> Gondwana -> Pangaea -> Jurassic -> Cretaceous -> Modern Earth
+        const ancientWeight = clamp((earthYearsAgo - 920_000_000) / 260_000_000, 0, 1);
+        const plateWeight = clamp((1_180_000_000 - earthYearsAgo) / 260_000_000, 0, 1);
 
-        const transformedPlates = world.plates.map((plate) => ({
-          plate,
-          geo: getTransformedPlateGeoJSON(plate, Math.min(earthYearsAgo, 900_000_000)),
-        }));
+        if (ancientWeight > 0.01) {
+          const cratonsGeo = getAncientCratonsGeoJSON(earthYearsAgo);
 
-        // Pass 3a: Glowing shallow turquoise continental shelves (or incandescent lava fissures in Hadean!)
-        ctx.save();
-        ctx.lineJoin = 'round';
-        ctx.lineCap = 'round';
-        if (hadeanFactor > 0.2) {
-          ctx.strokeStyle = `rgba(255, 128, 42, ${hadeanFactor * 0.85})`;
-          ctx.lineWidth = Math.max(2, globeRadius * 0.025);
-        } else {
-          ctx.strokeStyle = `rgba(52, 184, 206, ${0.26 * cratonScaleVisibility})`;
-          ctx.lineWidth = Math.max(2, globeRadius * 0.032);
-        }
-        for (const { geo } of transformedPlates) {
+          // Glowing Hadean magma rifts or Archean shallow coastal shelves
+          ctx.save();
+          ctx.globalAlpha = earthOpacity * ancientWeight;
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          if (hadeanFactor > 0.2) {
+            ctx.strokeStyle = `rgba(255, 132, 46, ${0.88 * hadeanFactor})`;
+            ctx.lineWidth = Math.max(2.5, globeRadius * 0.036);
+          } else {
+            ctx.strokeStyle = 'rgba(56, 186, 198, 0.28)';
+            ctx.lineWidth = Math.max(2, globeRadius * 0.03);
+          }
           ctx.beginPath();
-          pathGen(geo);
+          pathGen(cratonsGeo);
           ctx.stroke();
-        }
-        ctx.restore();
 
-        // Pass 3b: Crisp filled continents with realistic era-appropriate natural colors & coastlines
-        ctx.save();
-        ctx.globalAlpha = earthOpacity * cratonScaleVisibility;
-        for (const { plate, geo } of transformedPlates) {
+          // Filled Hadean cooled basalt islands or barren ochre Archean/Columbia shields
           ctx.beginPath();
-          pathGen(geo);
-          ctx.fillStyle = getPlateFillColor(plate.id, earthYearsAgo, hadeanFactor, greenLandFactor);
+          pathGen(cratonsGeo);
+          ctx.fillStyle =
+            hadeanFactor > 0.2
+              ? `rgb(${Math.round(lerp(88, 52, hadeanFactor))}, ${Math.round(lerp(56, 26, hadeanFactor))}, ${Math.round(
+                  lerp(42, 22, hadeanFactor)
+                )})`
+              : 'rgb(138, 102, 74)';
           ctx.fill();
-          ctx.strokeStyle = hadeanFactor > 0.2 ? 'rgba(255, 168, 72, 0.65)' : 'rgba(240, 246, 250, 0.14)';
-          ctx.lineWidth = 0.7;
+          ctx.strokeStyle = hadeanFactor > 0.2 ? 'rgba(255, 188, 86, 0.78)' : 'rgba(240, 246, 250, 0.16)';
+          ctx.lineWidth = hadeanFactor > 0.2 ? 1.1 : 0.7;
           ctx.stroke();
+          ctx.restore();
         }
-        ctx.restore();
+
+        if (plateWeight > 0.01) {
+          const transformedPlates = world.plates.map((plate) => ({
+            plate,
+            geo: getTransformedPlateGeoJSON(plate, Math.min(earthYearsAgo, 900_000_000)),
+          }));
+
+          // Pass 3a: Glowing shallow turquoise continental shelves
+          ctx.save();
+          ctx.globalAlpha = earthOpacity * plateWeight;
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = 'rgba(52, 184, 206, 0.24)';
+          ctx.lineWidth = Math.max(2, globeRadius * 0.03);
+          for (const { geo } of transformedPlates) {
+            ctx.beginPath();
+            pathGen(geo);
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          // Pass 3b: Crisp filled continents with realistic era-appropriate natural colors & coastlines
+          ctx.save();
+          ctx.globalAlpha = earthOpacity * plateWeight;
+          for (const { plate, geo } of transformedPlates) {
+            ctx.beginPath();
+            pathGen(geo);
+            ctx.fillStyle = getPlateFillColor(plate.id, earthYearsAgo, hadeanFactor, greenLandFactor);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(240, 246, 250, 0.13)';
+            ctx.lineWidth = 0.65;
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
 
         // 4. Dynamic Polar Ice Caps & Snowball Earth (using exact spherical geoCircle!)
         const northIceDeg = snowballFactor > 0.02 ? lerp(12, 86, snowballFactor) : lerp(0, 26, iceAgeFactor);
@@ -1052,6 +1193,19 @@ export const CosmicStageCanvas: React.FC<CosmicStageCanvasProps> = ({
         <button type="button" className="stage-zoom-cta stage-zoom-cta--humanity" onClick={onZoomIntoHumanity}>
           Zoom into Humanity ↗
         </button>
+      )}
+
+      {/* Occasional BBC Planet Earth / NYT Documentary Lower-Third Label (Play mode only) */}
+      {activePlayCue && (
+        <div
+          className={`stage-play-cue stage-play-cue--${tab} ${activePlayCue.visible ? 'is-visible' : ''} ${
+            tab !== 'universe' && yearsAgo <= 3_800_000_000 ? 'has-inset' : ''
+          }`}
+          aria-live="polite"
+        >
+          <span className="stage-play-cue-title">{activePlayCue.title}</span>
+          <span className="stage-play-cue-sub">{activePlayCue.subtitle}</span>
+        </div>
       )}
 
       {/* Always-visible On-Stage Movie Player + Interactive Back-and-Forth Scrubber */}

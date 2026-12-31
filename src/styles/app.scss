@@ -521,6 +521,67 @@ kbd {
   }
 }
 
+/* Occasional BBC Planet Earth / NYT Documentary Lower-Third Label (Play mode only) */
+.stage-play-cue {
+  position: absolute;
+  bottom: 64px;
+  left: 16px;
+  z-index: 5;
+  max-width: min(320px, calc(100% - 32px));
+  padding: 9px 14px 10px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(243, 239, 230, 0.14);
+  border-left: 2.5px solid var(--accent);
+  background: rgba(7, 10, 16, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 420ms var(--ease), transform 420ms var(--ease);
+
+  &.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  &.has-inset {
+    max-width: min(290px, calc(100% - 172px));
+  }
+
+  &--universe {
+    border-left-color: #e6b96a;
+  }
+
+  &--life {
+    border-left-color: #58c4a8;
+  }
+
+  &--humanity {
+    border-left-color: #eb8a5a;
+  }
+}
+
+.stage-play-cue-title {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.stage-play-cue-sub {
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink-2);
+}
+
 /* Dominant Life Form Floating Specimen Inset (positioned cleanly above bottom cinema scrubber) */
 .life-inset {
   position: absolute;
@@ -2059,6 +2120,25 @@ kbd {
 
   .life-inset-title {
     font-size: 10px;
+  }
+
+  .stage-play-cue {
+    bottom: 58px;
+    left: 10px;
+    padding: 7px 11px 8px 10px;
+    max-width: calc(100% - 20px);
+
+    &.has-inset {
+      max-width: calc(100% - 118px);
+    }
+  }
+
+  .stage-play-cue-title {
+    font-size: 14.5px;
+  }
+
+  .stage-play-cue-sub {
+    font-size: 10.5px;
   }
 
   .stage-spin-hint {
